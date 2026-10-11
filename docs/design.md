@@ -28,7 +28,7 @@ These hold under every fault in section 2, for any timing and any clock.
 | G2 | Submit, cancel, get, renew, complete, and every claim that returns a lease are linearizable. An empty claim is not an operation; it says nothing about the state (section 7.3). |
 | G3 | A task may run more than once. The scheduler accepts a completion only from the lease that is active when the completion is applied, so it never accepts a stale worker's completion. |
 | G4 | Fencing tokens are unique, and each new lease has a larger token than every lease before it. |
-| G5 | A command sent in a session is executed at most once. A retry returns the result of that execution, across failover and snapshot restore, until the client sends its next command in that session or the session ends. After that the retry is refused. |
+| G5 | A command sent in a session is executed at most once. A retry returns the result of that execution, across failover and snapshot restore, until the session applies a later command or ends. After that the retry is refused. The result of a claim is its workflow, task and token (section 7.4). |
 | G6 | A member that finds damage it cannot attribute to a crash stops. It does not guess. |
 
 ### 1.2 Progress
@@ -44,11 +44,16 @@ Progress is conditional. The cluster elects a leader and commits commands while
 
 A workflow finishes if, in addition,
 
-- workers that handle its task types keep running long enough to complete an
-  attempt within its lease and timeout, and
-- leaders stay in office longer than the waits the workflow depends on, such as its
-  backoff or the lease of a dead worker. Each new leader measures them from the
-  start (section 7.2).
+- for each of its task types, worker slots that have a session keep polling, get
+  their turn, and run long enough to complete an attempt within its lease and
+  timeout, and
+- for each wait the workflow depends on, such as its backoff or the lease of a dead
+  worker, some leader stays in office long enough to measure the whole wait and then
+  commit and apply its end. Each new leader measures from the start (section 7.2).
+
+"Exchange messages" means all messages. A link that keeps delivering heartbeats but
+always loses larger messages can keep an ineffective leader in office. Over TCP a lost
+packet stalls everything behind it, so such a link looks dead, not selective.
 
 "Mutually connected majority" is stronger than "a quorum can be reached from
 somewhere". Section 4.4 shows a partition where the difference matters.
@@ -153,7 +158,7 @@ pass.
 | Stage | Effect | Why here |
 |-------|--------|----------|
 | 1 | Send `AppendEntries` as leader | The leader's term is already durable (section 5.1). Followers may write in parallel with the leader (thesis §10.2.1). |
-| 2 | Write one batch, sync it, then report `Persisted` to the core. Or store a snapshot chunk, or install a complete snapshot. | One sync covers all inputs of the turn. This is group commit. |
+| 2 | If the term, vote or log changed: write one batch, sync it, report `Persisted` to the core. Then, if the input was a snapshot chunk: store it, or install the complete snapshot. | One sync covers all inputs of the turn. This is group commit. A chunk from a new leader also brings a new term, which must be durable before the reply. |
 | 3 | Send every other message | These messages promise something about durable state. |
 | 4 | Apply committed entries, answer waiting requests | |
 
@@ -222,7 +227,7 @@ to one when it installs its first snapshot.
 | `RequestVote`, `RequestVoteReply` | the same, plus `leadershipTransfer` |
 | `AppendEntries` | `prevLogIndex`, `prevLogTerm`, `entries[]`, `leaderCommit`, `round` |
 | `AppendEntriesReply` | `success`, `matchIndex`, `prevLogIndex`, `conflictIndex`, `conflictTerm`, `round` |
-| `InstallSnapshot` | `lastIncludedIndex`, `lastIncludedTerm`, `offset`, `data`, `done`, `round` |
+| `InstallSnapshot` | `lastIncludedIndex`, `lastIncludedTerm`, `configuration` at that index, `stateLength`, `stateChecksum`, `offset`, `data`, `done`, `round` |
 | `InstallSnapshotReply` | `lastIncludedIndex`, `nextOffset`, `round` |
 | `TimeoutNow` | none |
 
@@ -232,8 +237,16 @@ matters: writing an entry removes everything after it (section 6.1), and an old
 duplicate must not remove committed entries. `matchIndex` in a success is
 `prevLogIndex + len(entries)`, never the follower's last index. Everything up to
 the follower's `commitIndex` counts as matching, so a `prevLogIndex` in the
-compacted part is not a conflict. The follower sets `commitIndex` to at most
-`prevLogIndex + len(entries)`, the prefix this message has verified.
+compacted part is not a conflict. Messages of an older term are refused before any of
+this.
+
+After a success the follower sets
+
+    commitIndex = max(commitIndex, min(leaderCommit, prevLogIndex + len(entries)))
+
+The second bound is the prefix this message has verified. `commitIndex` and
+`lastApplied` never decrease while a process runs. An old duplicate that lowered
+`commitIndex` would also disarm the snapshot check in section 6.5.
 
 A rejection names `conflictTerm`, the follower's term at `prevLogIndex`, and
 `conflictIndex`, the first index of that term in its log. If the log is too short,
@@ -362,8 +375,10 @@ through a configuration with an even number of voters.
 
 **Learners** receive the log and do not count in any quorum. The leader refuses
 to promote a learner that has not answered within an election timeout or whose
-`matchIndex` is more than a small bound behind. That check protects progress, not
-safety.
+`matchIndex` is more than a small bound behind, or below the entry that added it. The
+last condition proves that the learner has installed a snapshot and belongs to the
+cluster. Otherwise the cluster could need the vote of a member that still ignores
+`RequestVote`. These checks protect progress, not safety.
 
 **Votes do not depend on the receiver's own configuration.** A member that does
 not know yet that it was promoted must still answer `RequestVote`. A member
@@ -545,11 +560,15 @@ hold the encoded state in chunks. The last one is the **trailer**:
 
 The state contains sessions with their stored results, workflows, tasks, leases
 with their tokens, ready queues and limits. A file without a valid trailer is not
-a snapshot. Chunk offsets in `InstallSnapshot` refer to the state only; each
-member writes its own trailer.
+a snapshot. Chunk offsets in `InstallSnapshot` refer to the state only. The receiver
+writes its own trailer: the member part is its own, the Raft part and the checksum
+come from the message, never from local knowledge. A member that kept its old
+configuration would later count votes in a cluster that no longer exists.
 
 `logStart` is the number of the first batch in the oldest segment that recovery
-needs: the one that holds the first entry still in the log. Older segments are
+needs: the one that holds the first entry still in the log, or the current one if the
+log is empty. It is fixed when a save begins. The current segment is never deleted,
+even if it holds no entries, because it may hold the newest vote. Older segments are
 garbage, even if a crash brings some of them back. Recovery replays all batches from
 `logStart` in order, including replaced entries, and only then drops what lies below
 the log's first index.
@@ -569,7 +588,7 @@ compare with, would take the duplicate for news, and would return to index 50.
 
 Otherwise chunks go to `incoming.tmp`, each synced, and the reply names the next
 offset. A chunk at any other offset is not written; the reply repeats the expected
-offset. A snapshot with another last index or term starts the file again. On the
+offset. A snapshot with another last index, term or checksum starts the file again. On the
 last chunk, after comparing the checksum:
 
 1. If the log has an entry with the snapshot's last index and term, the snapshot
@@ -775,8 +794,8 @@ the log, not a possibly outdated leader, decide that a session has ended.
 leader answers `PollAgain`. A deposed leader can give this answer from old state
 while a ready task has been acknowledged elsewhere. That is allowed: `PollAgain`
 means "nothing for you here yet", never "there is no ready task". It is excluded
-from G2. A proposed claim that finds the queue empty when it is applied changes
-nothing, stores nothing, and is also answered `PollAgain`.
+from G2. A proposed claim that finds the queue empty when it is applied leases
+nothing, stores no result, and is also answered `PollAgain`.
 
 A worker runs a fixed number of slots. Each slot has its own session and does one
 thing at a time: claim, renew while the handler runs, complete.
@@ -808,8 +827,11 @@ its result. `internal/session` checks this before the scheduler sees the command
 - unknown session: `SessionExpired`. Refuse.
 - `seq` below the last one: a delayed duplicate of something the client has moved
   on from. Refuse.
-- `seq` equal to the last one: return the stored result, change nothing.
-- `seq` above the last one: execute, and replace the stored result.
+- `seq` equal to the last one, with a stored result: return it, change nothing.
+- otherwise: execute, set the last `seq`, and store the result.
+
+An empty claim has no result. It sets the last `seq` and leaves the result open, so the
+same `seq` can execute again, but every lower one is refused from then on.
 
 A client that wants commands in parallel uses several sessions. A client may give up
 on a command and send the next `seq`. The abandoned one can still take effect until
@@ -909,9 +931,9 @@ Situations are named predicates over the trace. A run counts the ones it reaches
 |------|-----------|
 | Raft | votes in two terms granted in one turn; leader crashes between send and sync; between sync and reply; an entry of an old term reaches a majority before a newer one is committed (Figure 8); two leaders in different terms at once; a deposed leader with a pending read; a vote split |
 | Disk | power loss at each kind of write, sync, rename, unlink; torn last batch; failed directory sync during an installation, then restart, then power loss; failed sync, then restart, then power loss |
-| Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered chunks; **a complete older snapshot delivered after the member compacted past it** |
+| Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered chunks; **a complete older snapshot delivered after the member compacted past it**; an old `AppendEntries` for a compacted prefix; first chunk from a leader of a new term, then a crash; save with an empty log while a vote is granted |
 | Membership | leader lost with an uncommitted configuration; configuration entry truncated; leader removes itself; member restarts with its own uncommitted removal as newest entry; transfer interrupted, and its `TimeoutNow` delivered late |
-| Scheduler | expiry and renewal in flight together, in both orders; completion after reassignment; retry after failover; retry after snapshot restore; cancellation racing a completion; timer proposal from a deposed leader; cluster idle for longer than the session timeout, then a new workflow; claim answered `PollAgain` by a deposed leader; claim retried after its answer was lost; claim waiting longer than several lease durations while other slots renew; submission refused for space with a second copy in the log |
+| Scheduler | expiry and renewal in flight together, in both orders; completion after reassignment; retry after failover; retry after snapshot restore; cancellation racing a completion; timer proposal from a deposed leader; abandoned command arriving after an empty claim with a higher `seq`; cluster idle for longer than the session timeout, then a new workflow; claim answered `PollAgain` by a deposed leader; claim retried after its answer was lost; claim waiting longer than several lease durations while other slots renew; submission refused for space with a second copy in the log |
 
 Each profile weights the generator towards some of these. The campaign runner
 picks the profile for each seed; a run depends only on its own seed and profile.
@@ -936,7 +958,8 @@ client operation.
 | Encoded state is equal at equal applied index | on apply, sampled |
 | Every accepted completion had the active lease in an independent replay of the committed commands | on apply |
 | Tokens grow | on apply |
-| `commitIndex` and the durable log never go back past a committed entry | on install and recovery |
+| A member's durable snapshot and log still cover every committed entry it has acknowledged | on install and recovery |
+| `commitIndex` and `lastApplied` never decrease within one process lifetime | on change |
 | Accounted bytes equal a fresh count and stay within the budget | on apply, sampled |
 | A member stops only if a disk fault was injected into it | on stop |
 | Every acknowledged workflow exists until its retention timer fired | on apply and at the end |
@@ -1008,8 +1031,14 @@ which implies that an expiry happened, but only by a legal path: the token is la
 than every earlier one, the task has attempts left, its dependencies have succeeded,
 and the workflow is running. A finished workflow may disappear at any time, a running
 one never. A completion with a token that a later claim replaced must never be
-accepted. An operation without an answer stays open until the end of the history,
-with any result allowed. A retry under the same `seq` is part of the same
+accepted. An operation without an answer stays open until the end of the history. It
+may be placed as having no effect, or as any effect that is legal at that point.
+
+The model keeps the last `seq` of each session. An open operation can take effect only
+while no later operation of its session has. Without this rule the checker would accept
+a submission that appears after its session has moved on, which section 7.4 forbids.
+Since sessions connect workflows, histories are not split by workflow. They are kept
+short instead. A retry under the same `seq` is part of the same
 operation, which lasts from the first attempt to the first real result.
 
 Answers that are not results (section 7.4) do not end an operation. So the model has
@@ -1026,11 +1055,13 @@ before.
 | Success sent before entries are durable | committed entry durable on a quorum | 1 |
 | Read confirmed by an older round | linearizability | 2 |
 | Late duplicate with an older `seq` is executed | linearizability | 2 |
+| Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
 | Session table missing from the snapshot | state equality; linearizability | 2 |
 | Last batch trusted after a failed sync | committed entry durable on a quorum | 2 |
-| Older snapshot installed over newer state | committed entry never goes back | 2 |
+| Older snapshot installed over newer state | durable state covers acknowledged entries | 2 |
 | Log deleted before the snapshot is durable | recovery fails; committed entry lost | 2 |
 | Configuration change before a commit in the term | one leader per term; same entry applied | 3 |
+| Installed snapshot keeps the receiver's old configuration | one leader per term | 3 |
 | Removed member may not campaign after a restart | the healing phase elects a leader | 3 |
 | Token not checked on completion | independent replay | 4 |
 | Expiry ignores the renewal | independent replay; model conformance | 4 |
