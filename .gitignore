@@ -1,0 +1,5 @@
+/tools/bin/
+/tools/*.jar
+/notes/
+/.traces/
+.DS_Store
