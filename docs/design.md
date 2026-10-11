@@ -42,8 +42,13 @@ Progress is conditional. The cluster elects a leader and commits commands while
   (§5.6), and
 - clocks advance at roughly the same rate. Their absolute values do not matter.
 
-A workflow finishes if, in addition, workers that handle its task types keep
-running long enough to complete an attempt within its lease and timeout.
+A workflow finishes if, in addition,
+
+- workers that handle its task types keep running long enough to complete an
+  attempt within its lease and timeout, and
+- leaders stay in office longer than the waits the workflow depends on, such as its
+  backoff or the lease of a dead worker. Each new leader measures them from the
+  start (section 7.2).
 
 "Mutually connected majority" is stronger than "a quorum can be reached from
 somewhere". Section 4.4 shows a partition where the difference matters.
@@ -79,10 +84,13 @@ them. Timers read the monotonic clock.
 | Process crash | Written data stays in the page cache, whether or not it was synced. |
 | Power loss | Every 512-byte sector written since the last successful sync independently holds its old or its new content. File size may be old, new or between. |
 | Failed `fsync` | Data written since the last successful sync is in an unknown state. It may be readable from the page cache and still be missing from the disk. A later sync that succeeds proves nothing about it. |
-| Create, rename, unlink | Durable only after the directory is synced. Before that, any subset may survive power loss. |
-| Damage | A synced sector later returns different, nonzero content or a read error. |
+| Create, rename, unlink | Durable only after the directory is synced. Before that, any subset may survive power loss. After a failed directory sync the state of these operations is unknown, and a later sync proves nothing about them. |
+| Damage | A synced sector later returns a read error, or different content that is not all zeros and does not match its checksum. |
 
-Two disk faults are **outside** the model, because one disk cannot reveal them:
+Three disk faults are **outside** the model, because one disk cannot reveal them:
+
+- Damage that produces a matching CRC-32C. For random damage the chance is about
+  one in four billion per sector. The guarantees are stated without it.
 
 - A synced write that later vanishes and leaves the old content. If the last
   synced batch vanishes as a whole, the log is a valid shorter log.
@@ -149,14 +157,20 @@ pass.
 | 3 | Send every other message | These messages promise something about durable state. |
 | 4 | Apply committed entries, answer waiting requests | |
 
-A snapshot chunk ends the draining of inputs for its turn, so a pass never has
-both a log batch and an installation.
+A snapshot chunk is processed in a turn of its own. Otherwise an `AppendEntries`
+that arrives right behind the last chunk could be written and acknowledged first,
+and the installation would then discard its entries.
+
+A message is complete when the core creates it: receiver, term and decision never
+change while it waits for stage 3. A granted vote for term T that left with the
+member's newer term T+1 would be a second vote in T+1.
 
 The core returns one `Output` struct with a field per stage, not a list. Merging
 the outputs of many inputs is then trivial, and there is no way to express a
 wrong order.
 
-`Persisted` carries the last durable index and term. The leader counts itself
+`Persisted` carries what the batch made durable: `currentTerm`, `votedFor`, and the
+last index and its term. The leader counts itself
 towards a quorum only up to that index, and a candidate counts its own vote only
 after it. A single-voter cluster needs no special case.
 
@@ -198,8 +212,9 @@ Messages are one-way. A reply is a message like any other, so loss and
 reordering need no extra concept. Every message carries `clusterID`, `from`,
 `to` and `term`. A member drops a message whose `to` is not its own ID, which
 matters when a new member takes over an old address. It also drops a message with
-another `clusterID`. A member that has not joined a cluster has no `clusterID`; it
-accepts any, and stores the one it receives when it installs its first snapshot.
+another `clusterID`. A member that has not joined a cluster has no `clusterID`. It
+accepts only `AppendEntries` and `InstallSnapshot`, from any cluster, and is bound
+to one when it installs its first snapshot.
 
 | Message | Main fields |
 |---------|-------------|
@@ -217,7 +232,8 @@ matters: writing an entry removes everything after it (section 6.1), and an old
 duplicate must not remove committed entries. `matchIndex` in a success is
 `prevLogIndex + len(entries)`, never the follower's last index. Everything up to
 the follower's `commitIndex` counts as matching, so a `prevLogIndex` in the
-compacted part is not a conflict.
+compacted part is not a conflict. The follower sets `commitIndex` to at most
+`prevLogIndex + len(entries)`, the prefix this message has verified.
 
 A rejection names `conflictTerm`, the follower's term at `prevLogIndex`, and
 `conflictIndex`, the first index of that term in its log. If the log is too short,
@@ -264,7 +280,10 @@ which is the case above.
   says yes. A refusal carries the refuser's own term, and the asker adopts it if it
   is higher.
 - **Leader stickiness** (thesis §4.2.3). `RequestVote` is ignored under the same
-  recent-leader rule, unless it is marked as a leadership transfer.
+  recent-leader rule, unless it is marked as a leadership transfer. The mark lifts
+  this rule only. The log must still be up to date, and there is still one vote per
+  term.
+- **Stepping down** in the same term keeps `votedFor`. Only a higher term clears it.
 - **Check-quorum** (thesis §6.2). A leader that has not heard from a quorum for
   the minimum election timeout steps down. Any reply in its term counts, also a
   rejection.
@@ -348,9 +367,17 @@ safety.
 
 **Votes do not depend on the receiver's own configuration.** A member that does
 not know yet that it was promoted must still answer `RequestVote`. A member
-campaigns if it is a voter in its latest configuration or in its latest committed
-one. The second case is needed: a member that is being removed can be the only
-live one that holds the newest entry.
+campaigns if it is a voter in its latest configuration, or if that one is not known
+to be committed and it is a voter in the one before. It counts votes under its latest
+configuration only.
+
+The second case is needed: a member that is being removed can be the only live one
+that holds the newest entry, and the others refuse to elect anyone with an older log.
+The rule names the configuration *before* the latest and not "the latest known to be
+committed". After a restart `commitIndex` falls back to the snapshot, whose
+configuration may be older still and may not have this member as a voter, and then
+nobody could win. The one before is always committed, because a change is refused
+until its predecessor is.
 
 **A leader that removes itself** keeps leading without counting itself, and steps
 down when the entry commits (thesis §4.2.2).
@@ -493,12 +520,15 @@ After a process crash or a failed sync, the last batch may be readable from the
 page cache and absent from the disk. Trusting it would let the member acknowledge
 data that a power loss then removes.
 
-So recovery does not trust the last segment. It copies the valid batches into a
-new temporary file, syncs it, renames it over the segment and syncs the
-directory. Only then may the member send its first message or delete anything. The
-directory sync also settles a snapshot rename that was visible but not yet
-durable; deleting old segments before it could leave the old snapshot without its
-log. The copy also removes a torn tail. If any step fails, the process stops again. Earlier segments need no
+So recovery does not trust the last segment or the snapshot. It copies each into a
+new temporary file (of the segment only the valid batches), syncs it, renames it
+over the original, and then syncs the directory. Only then may the member send its
+first message or delete anything. The copy also removes a torn tail.
+
+The snapshot needs this because of its rename. If the directory sync of an
+installation failed, the new snapshot is visible, but a power loss may bring the old
+one back, together with a log written on top of the new one. The cost is one
+snapshot-sized write per start, at most about 70 MiB. If any step fails, the process stops again. Earlier segments need no
 copy: the next segment was created only after their last sync succeeded.
 
 *Rejected: calling `fsync` on the old file.* After a failure the pages may be
@@ -519,7 +549,10 @@ a snapshot. Chunk offsets in `InstallSnapshot` refer to the state only; each
 member writes its own trailer.
 
 `logStart` is the number of the first batch in the oldest segment that recovery
-needs. Older segments are garbage, even if a crash brings some of them back.
+needs: the one that holds the first entry still in the log. Older segments are
+garbage, even if a crash brings some of them back. Recovery replays all batches from
+`logStart` in order, including replaced entries, and only then drops what lies below
+the log's first index.
 
 **Saving.** The state is encoded in memory at one applied index. Each turn then
 writes one chunk to `snapshot.tmp` and syncs it, so the loop keeps running. After
@@ -528,7 +561,8 @@ segments. `currentTerm` and `votedFor` in the file may be old by then; the batch
 from `logStart` on are newer and win. An installation abandons a save in progress.
 
 **Installing.** A snapshot whose `lastIncludedIndex` is **not above `commitIndex`**
-is ignored, chunk by chunk, and answered as already installed. Without this rule a
+is ignored and answered as already installed. This is checked for every chunk,
+because `commitIndex` may pass the snapshot during the transfer. Without this rule a
 delayed duplicate destroys data: a member that installed snapshot 50, then
 acknowledged entries up to 200 and compacted up to 140, no longer has entry 50 to
 compare with, would take the duplicate for news, and would return to index 50.
@@ -539,7 +573,7 @@ offset. A snapshot with another last index or term starts the file again. On the
 last chunk, after comparing the checksum:
 
 1. If the log has an entry with the snapshot's last index and term, the snapshot
-   adds nothing. Advance `commitIndex` and reply. The entry cannot be hidden by
+   adds nothing. Advance `commitIndex` to its last index and reply. The entry cannot be hidden by
    compaction, because compaction stays below `commitIndex`.
 2. Otherwise start a new segment whose first batch has the current term and vote
    and no entries. Sync file and directory.
@@ -687,8 +721,15 @@ of what it watches:
 The leader measures each duration on its own monotonic clock, from the moment it
 applied the entry that armed the timer, and then proposes `TimerFired(key)`. The
 state machine applies it only if **exactly that key** is still armed. A renewal
-changes the key, so an expiry that raced with it does nothing. Whichever comes
-first in the log wins. One rule covers all five timers.
+changes the key, so an expiry that raced with it does nothing.
+
+Armed timers are not stored separately. They are a function of the state: a leased
+task has a lease timer and an attempt timer, a waiting task a backoff timer, a
+cancelled task none. Leaving a state therefore disarms all its timers at once. If
+lease and attempt timeout are both proposed, the second one finds nothing, and one
+attempt is not counted twice.
+
+Whichever comes first in the log wins. One rule covers all five timers.
 
 **When the leader changes,** the new leader starts every armed timer from zero.
 So
@@ -696,7 +737,7 @@ So
 - a timer never fires early because of a failover,
 - a failover can extend a wait by up to its full duration, and
 - a cluster that changes leaders more often than a duration may never fire that
-  timer. That delays work. It does not break a guarantee.
+  timer. This is a condition for progress in section 1.2, not a safety problem.
 
 It also means that workers do not lose their leases because the cluster was busy
 with an election.
@@ -866,10 +907,10 @@ Situations are named predicates over the trace. A run counts the ones it reaches
 
 | Area | Situation |
 |------|-----------|
-| Raft | leader crashes between send and sync; between sync and reply; an entry of an old term reaches a majority before a newer one is committed (Figure 8); two leaders in different terms at once; a deposed leader with a pending read; a vote split |
-| Disk | power loss at each kind of write, sync, rename, unlink; torn last batch; failed sync, then restart, then power loss |
+| Raft | votes in two terms granted in one turn; leader crashes between send and sync; between sync and reply; an entry of an old term reaches a majority before a newer one is committed (Figure 8); two leaders in different terms at once; a deposed leader with a pending read; a vote split |
+| Disk | power loss at each kind of write, sync, rename, unlink; torn last batch; failed directory sync during an installation, then restart, then power loss; failed sync, then restart, then power loss |
 | Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered chunks; **a complete older snapshot delivered after the member compacted past it** |
-| Membership | leader lost with an uncommitted configuration; configuration entry truncated; leader removes itself; transfer interrupted |
+| Membership | leader lost with an uncommitted configuration; configuration entry truncated; leader removes itself; member restarts with its own uncommitted removal as newest entry; transfer interrupted, and its `TimeoutNow` delivered late |
 | Scheduler | expiry and renewal in flight together, in both orders; completion after reassignment; retry after failover; retry after snapshot restore; cancellation racing a completion; timer proposal from a deposed leader; cluster idle for longer than the session timeout, then a new workflow; claim answered `PollAgain` by a deposed leader; claim retried after its answer was lost; claim waiting longer than several lease durations while other slots renew; submission refused for space with a second copy in the log |
 
 Each profile weights the generator towards some of these. The campaign runner
@@ -935,8 +976,8 @@ the set, so an expiry proposed by a deposed leader can still arrive.
 Variables: tasks with lease, token and renewal; proposals in flight; what each
 worker believes; the highest token seen by one outside resource.
 
-Properties: at most one accepted completion per task; an accepted completion holds
-the active lease; tokens grow; an expiry that observed an old renewal has no
+Properties: at most one accepted completion per lease, and at most one successful one
+per task; an accepted completion holds the active lease; tokens grow; an expiry that observed an old renewal has no
 effect; the resource never accepts a token lower than one it has seen. One
 property is expected to **fail** and is kept to document section 7.5: "the resource
 never accepts a write from a worker without a lease".
@@ -962,9 +1003,11 @@ the code refines the model.
 | Kubernetes | `make demo` |
 
 **Linearizability model.** Expiry and retry are internal events that no client
-sees, so the model is nondeterministic: a claim may return a task that looks leased
-if its token is larger than every earlier one, which implies that an expiry
-happened. A completion with a token that a later claim replaced must never be
+sees, so the model is nondeterministic. A claim may return a task that looks leased,
+which implies that an expiry happened, but only by a legal path: the token is larger
+than every earlier one, the task has attempts left, its dependencies have succeeded,
+and the workflow is running. A finished workflow may disappear at any time, a running
+one never. A completion with a token that a later claim replaced must never be
 accepted. An operation without an answer stays open until the end of the history,
 with any result allowed. A retry under the same `seq` is part of the same
 operation, which lasts from the first attempt to the first real result.
@@ -982,11 +1025,13 @@ before.
 | Old-term entry committed by counting (Figure 8) | same entry applied everywhere | 1 |
 | Success sent before entries are durable | committed entry durable on a quorum | 1 |
 | Read confirmed by an older round | linearizability | 2 |
+| Late duplicate with an older `seq` is executed | linearizability | 2 |
 | Session table missing from the snapshot | state equality; linearizability | 2 |
 | Last batch trusted after a failed sync | committed entry durable on a quorum | 2 |
 | Older snapshot installed over newer state | committed entry never goes back | 2 |
 | Log deleted before the snapshot is durable | recovery fails; committed entry lost | 2 |
 | Configuration change before a commit in the term | one leader per term; same entry applied | 3 |
+| Removed member may not campaign after a restart | the healing phase elects a leader | 3 |
 | Token not checked on completion | independent replay | 4 |
 | Expiry ignores the renewal | independent replay; model conformance | 4 |
 
