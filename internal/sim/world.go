@@ -16,6 +16,7 @@ import (
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/replica"
+	"github.com/gokcemkamisli/raft-scheduler/internal/session"
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
@@ -75,7 +76,9 @@ type node struct {
 	life       uint64 // number of starts
 	raft       *raft.Raft
 	replica    *replica.Replica
-	machine    *register
+	sessions   *session.Sessions
+	register   *register
+	ran        bool // the last request has run a command
 	inbox      []func()
 	turnQueued bool
 	busyUntil  time.Duration
@@ -126,7 +129,9 @@ func Run(p Plan, trace io.Writer) Result {
 			w.after(f.At, func() { w.fire(i, w.nodes[f.Node]) })
 		}
 	}
-	w.after(clientInterval, func() { w.runClient(&client{}) })
+	for id := range clients {
+		w.after(clientInterval, func() { w.runClient(&client{id: id}) })
+	}
 	w.after(clientInterval, w.runReader)
 
 	for w.oracle.violation == nil && len(w.events) > 0 && w.events[0].at <= p.End {
@@ -160,7 +165,8 @@ func (w *world) start(n *node) {
 			ID: n.id, Timing: timing, MaxAppendBytes: w.plan.MaxAppendBytes, ChunkBytes: w.plan.ChunkBytes,
 			Rand: random(w.plan.Seed, 1, uint64(n.id), n.life),
 		}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, w.clock(n))
-		n.machine = &register{}
+		n.register = &register{}
+		n.sessions = session.New(service{w, n})
 		if recovered.Snapshot.State != nil {
 			machine{w, n}.Restore(recovered.Snapshot.State)
 		}
@@ -492,41 +498,6 @@ func (w *world) deliver(m raft.Message, delay time.Duration) {
 	})
 }
 
-// client proposes commands to one member, and moves on to the next when it has not
-// had an acknowledgement for a while.
-type client struct {
-	number   int // of the next command
-	target   int
-	patience time.Duration // when to try the next member
-}
-
-const clientPatience = 300 * time.Millisecond
-
-func (w *world) runClient(c *client) {
-	if w.now >= c.patience {
-		c.target = (c.target + 1) % len(w.nodes)
-		c.patience = w.now + clientPatience
-	}
-	command := fmt.Sprintf("command %d", c.number)
-	c.number++
-	if n := w.nodes[c.target]; n.up {
-		n.inbox = append(n.inbox, func() {
-			n.replica.Propose([]byte(command), func(_ []byte, err error) {
-				switch err {
-				case nil:
-					c.patience = w.now + clientPatience
-					w.record("acknowledge", n, command)
-					w.oracle.acknowledged(command)
-				case replica.ErrUnknown:
-					w.cover(OutcomeUnknown)
-				}
-			})
-		})
-		w.wake(n)
-	}
-	w.after(clientInterval, func() { w.runClient(c) })
-}
-
 // runReader asks every member, because a deposed leader is the one that may answer with
 // an old state.
 func (w *world) runReader() {
@@ -551,51 +522,6 @@ func (w *world) runReader() {
 		w.wake(n)
 	}
 	w.after(clientInterval, w.runReader)
-}
-
-// register is a state machine that stores the last command. Its digest covers all.
-type register struct {
-	Digest uint64
-	Index  uint64 // of the last command
-	Last   []byte
-	// Padding makes a snapshot longer than a small chunk.
-	Padding []byte
-}
-
-type machine struct {
-	w *world
-	n *node
-}
-
-func (m machine) Apply(index uint64, command []byte) []byte {
-	r := m.n.machine
-	result := r.Last
-	r.Last, r.Index = command, index
-	r.Digest = hash(r.Digest, command)
-	m.w.oracle.applied(m.n, index, r.Digest)
-	return result
-}
-
-func (m machine) Snapshot() []byte {
-	r := *m.n.machine
-	r.Padding = make([]byte, 3000)
-	state, err := json.Marshal(r)
-	if err != nil {
-		panic(err)
-	}
-	return state
-}
-
-func (m machine) Restore(state []byte) {
-	r := m.n.machine
-	*r = register{}
-	if err := json.Unmarshal(state, r); err != nil {
-		m.w.oracle.fail(checkSameState, "member %d restores an unreadable state: %v", m.n.id, err)
-		return
-	}
-	if r.Index > 0 {
-		m.w.oracle.restored(m.n, r.Index, r.Digest)
-	}
 }
 
 // record writes one line of the trace.

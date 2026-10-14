@@ -964,6 +964,9 @@ Message delays come from a hash of the seed, the link and the message's number o
 that link, not from a shared random stream. Removing one fault then leaves the
 rest of the run mostly unchanged, which shrinking needs.
 
+Requests of clients travel like messages: they are delayed, lost, duplicated and late.
+Without that, a copy of a command never arrives after a later one.
+
 A cut link also loses what is on its way. Otherwise a new leader's first messages always
 reach everyone, and the entry that only one member has, which Figure 8 needs, never
 exists. A small share of the messages is late by up to four seconds, so that it arrives
@@ -1020,6 +1023,7 @@ client operation.
 | Each message is backed by durable state (section 4.3) | on send |
 | Encoded state is equal at equal applied index | on apply, sampled |
 | Every accepted completion had the active lease in an independent replay of the committed commands | on apply |
+| A command runs once, before the later ones of its client, and every answer has its result | on apply, on answer |
 | Tokens grow | on apply |
 | A member's durable snapshot and log still cover every committed entry it has acknowledged | on install and recovery |
 | `commitIndex` and `lastApplied` never decrease within one process lifetime | on change |

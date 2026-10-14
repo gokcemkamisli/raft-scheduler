@@ -25,7 +25,9 @@ const (
 	checkMonotonic     = "commitIndex never decreases"
 	checkSameState     = "equal state at equal index"
 	checkRead          = "a read sees every command committed before it began"
-	checkAcknowledged  = "an acknowledged command is committed"
+	checkOnce          = "a command runs once, and before the later ones of its client"
+	checkAcknowledged  = "an acknowledged command has run and has its own result"
+	checkSession       = "a session lives until it is closed"
 	checkStops         = "a member stops only after a disk fault"
 	checkRecovers      = "the cluster recovers when faults stop"
 )
@@ -43,8 +45,12 @@ type oracle struct {
 	// candidates counts the members that asked for votes in a term.
 	candidates map[uint64]map[raft.MemberID]bool
 	committed  []committedEntry // from firstIndex on
-	commands   map[string]bool
-	digests    map[uint64]uint64
+	// digests holds the state of the service after each command, by index, and states
+	// that of the whole state machine wherever a member has taken a snapshot.
+	digests, states map[uint64]uint64
+	results         map[string][]byte // of the commands that have run
+	newest          map[int]int       // the newest command of each client that has run
+	lastRun         uint64            // index of the newest of all
 	// onMajority holds uncommitted entries of old terms that were on a majority.
 	onMajority map[uint64]uint64
 	reigns     map[uint64]reign
@@ -79,8 +85,10 @@ func newOracle(w *world) *oracle {
 		entries:    map[position]seenEntry{},
 		leaders:    map[uint64]raft.MemberID{},
 		candidates: map[uint64]map[raft.MemberID]bool{},
-		commands:   map[string]bool{},
 		digests:    map[uint64]uint64{},
+		states:     map[uint64]uint64{},
+		results:    map[string][]byte{},
+		newest:     map[int]int{},
 		onMajority: map[uint64]uint64{},
 		reigns:     map[uint64]reign{},
 	}
@@ -359,16 +367,36 @@ func (o *oracle) commits(n *node) {
 			o.fail(checkQuorum, "member %d commits %v", n.id, e)
 		}
 		o.committed = append(o.committed, committedEntry{e, now.CurrentTerm})
-		o.commands[string(e.Data)] = true
 	}
 }
 
-func (o *oracle) applied(n *node, index, digest uint64) {
-	o.commits(n)
-	if have, ok := o.digests[index]; ok && have != digest {
-		o.fail(checkSameState, "member %d differs at index %d", n.id, index)
+// applied checks a command that a member has run. The first member to get to an index
+// shows what the entry does. The others must do the same.
+func (o *oracle) applied(n *node, index uint64, command string, digest uint64, result []byte) {
+	if index <= o.lastRun {
+		if have, ok := o.digests[index]; !ok || have != digest {
+			o.fail(checkSameState, "member %d differs at index %d", n.id, index)
+		}
+		return
 	}
-	o.digests[index] = digest
+	var client, number int
+	if _, err := fmt.Sscanf(command, "client %d command %d", &client, &number); err != nil {
+		o.fail(checkOnce, "unknown command %q: %v", command, err)
+	}
+	if newest := o.newest[client]; number <= newest {
+		o.fail(checkOnce, "%q runs at index %d after command %d", command, index, newest)
+	}
+	o.lastRun, o.newest[client] = index, number
+	o.digests[index], o.results[command] = digest, result
+}
+
+// encoded checks the state that goes into a snapshot.
+func (o *oracle) encoded(n *node, state []byte) {
+	index, digest := n.raft.Status().LastApplied, hash(0, state)
+	if have, ok := o.states[index]; ok && have != digest {
+		o.fail(checkSameState, "member %d has another state than others at index %d", n.id, index)
+	}
+	o.states[index] = digest
 }
 
 // restored checks the state in a snapshot that a member takes over. If it has just
@@ -382,9 +410,9 @@ func (o *oracle) restored(n *node, index, digest uint64) {
 	}
 }
 
-func (o *oracle) acknowledged(command string) {
-	if !o.commands[command] {
-		o.fail(checkAcknowledged, "%q was acknowledged", command)
+func (o *oracle) acknowledged(command string, result []byte) {
+	if want, ok := o.results[command]; !ok || !bytes.Equal(result, want) {
+		o.fail(checkAcknowledged, "%q was acknowledged with %q, its result is %q", command, result, want)
 	}
 	o.lastAcknowledged, o.healthy = o.w.now, o.committedIndex()
 }
