@@ -1117,7 +1117,7 @@ before.
 | Old-term entry committed by counting (Figure 8) | a new leader has every committed entry | 1 |
 | Success sent before entries are durable | send check | 1 |
 | Late refusal of an old term taken for a log conflict | no panic. Only until milestone 2: since then it costs a needless snapshot and breaks nothing, so a unit test guards it | 1 |
-| Read confirmed by an older round | linearizability | 2 |
+| Read confirmed by an answer to an older message | a read sees every command committed before it began | 2 |
 | Late duplicate with an older `seq` is executed | linearizability | 2 |
 | Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
 | Session table missing from the snapshot | state equality; linearizability | 2 |

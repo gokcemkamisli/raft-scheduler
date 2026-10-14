@@ -1,0 +1,44 @@
+A leader takes any answer that arrives after the read as proof that it still leads. The
+answer may have been on its way since before another member was elected.
+
+Profile: stale
+Runs: 20
+Caught by: a read sees every command committed before it began
+
+diff --git a/internal/raft/read.go b/internal/raft/read.go
+index b3018a5..14e4d25 100644
+--- a/internal/raft/read.go
++++ b/internal/raft/read.go
+@@ -1,11 +1,14 @@
+ package raft
+ 
++import "time"
++
+ // read waits until the member has proved that it was still the leader after the read
+ // arrived, and has applied everything that was committed by then (thesis §6.4).
+ type read struct {
+ 	id    ReadID
+ 	index uint64
+ 	round uint64
++	began time.Duration
+ }
+ 
+ // Read asks for a linearizable read of the state machine. The read may be answered when
+@@ -25,7 +28,7 @@ func (r *Raft) Read() (ReadID, bool) {
+ 	r.lastID++
+ 	// Before the no-op is committed, the member may not know what earlier leaders have
+ 	// committed. All of that lies before the no-op.
+-	r.reads = append(r.reads, read{r.lastID, max(r.commitIndex, r.termStart), r.round})
++	r.reads = append(r.reads, read{r.lastID, max(r.commitIndex, r.termStart), r.round, r.now})
+ 	return r.lastID, true
+ }
+ 
+@@ -50,7 +53,7 @@ func (r *Raft) sendRound() {
+ func (r *Raft) confirmedReads() (ids []ReadID) {
+ 	for len(r.reads) > 0 {
+ 		next := r.reads[0]
+-		answered := func(id MemberID) bool { return id == r.ID || r.followers[id].round >= next.round }
++		answered := func(id MemberID) bool { return id == r.ID || r.followers[id].lastHeard > next.began }
+ 		if next.index > r.lastApplied || !r.log.configuration().HasQuorum(answered) {
+ 			break
+ 		}
