@@ -959,7 +959,9 @@ rest of the run mostly unchanged, which shrinking needs.
 
 A cut link also loses what is on its way. Otherwise a new leader's first messages always
 reach everyone, and the entry that only one member has, which Figure 8 needs, never
-exists.
+exists. A small share of the messages is late by up to four seconds, so that it arrives
+several elections after it was sent. A **stall** delays a process while its clock runs
+on, a **suspend** stops the clock too.
 
 A failure prints one replay command. Shrinking applies delta debugging to the
 plan and accepts a smaller plan only if the **same** invariant fails. The result is
@@ -1001,7 +1003,8 @@ client operation.
 | At most one leader per term | on election |
 | Leader never overwrites its own entries | on append |
 | Same index and term implies same entry and same predecessor | on append |
-| A new leader's log contains every committed entry | on election |
+| A leader has a quorum of durable votes, and a member votes once per term | on election, on sync |
+| A new leader's log contains every entry committed in an earlier term. An entry of a later term may be missing: a candidate can sleep on its votes and find out late that it was elected | on election |
 | The same entry is applied at each index everywhere | on apply |
 | A committed entry is durable on a quorum of the configuration the leader used to commit it | on commit |
 | Each message is backed by durable state (section 4.3) | on send |
@@ -1016,7 +1019,7 @@ client operation.
 
 Every run ends with a healing phase. Faults stop, stopped members with damaged
 disks are replaced, and the cluster must elect a leader and finish every workflow
-within a bound. This catches deadlocks that safety checks do not see. Fault plans
+within a bound, and keep working until the end. This catches deadlocks that safety checks do not see. Fault plans
 damage a minority of the voters' disks. One separate profile damages a majority and
 checks only that the cluster stops and breaks no safety property.
 
@@ -1100,9 +1103,10 @@ before.
 
 | Bug | Expected to be caught by | Milestone |
 |-----|--------------------------|-----------|
-| Vote sent before it is durable | one leader per term; send check | 1 |
-| Old-term entry committed by counting (Figure 8) | same entry applied everywhere | 1 |
-| Success sent before entries are durable | committed entry durable on a quorum | 1 |
+| Vote sent before it is durable | send check | 1 |
+| Old-term entry committed by counting (Figure 8) | a new leader has every committed entry | 1 |
+| Success sent before entries are durable | send check | 1 |
+| Late refusal of an old term taken for a log conflict | no panic | 1 |
 | Read confirmed by an older round | linearizability | 2 |
 | Late duplicate with an older `seq` is executed | linearizability | 2 |
 | Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
