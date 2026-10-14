@@ -1,0 +1,7 @@
+
+What to do:
+  errcheck        Handle the error. A failed write, sync or rename stops the process
+                  (docs/design.md, section 6.2), so return it up to the caller of EndTurn.
+  exhaustive,     Add the missing cases. Keep a default only to panic on values that
+  gochecksumtype  cannot exist.
+  nolintlint      Write //nolint:<linter> // <reason>, or better, remove the need for it.

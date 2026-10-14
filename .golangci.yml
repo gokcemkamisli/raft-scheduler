@@ -1,0 +1,29 @@
+version: "2"
+linters:
+  # In addition to the standard set: errcheck, govet, ineffassign, staticcheck, unused.
+  enable:
+    - exhaustive
+    - gochecksumtype
+    - nolintlint
+  settings:
+    errcheck:
+      check-blank: true
+      check-type-assertions: true
+    # A default case is for values that cannot exist. It does not replace a case.
+    exhaustive:
+      default-signifies-exhaustive: false
+    gochecksumtype:
+      default-signifies-exhaustive: false
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+formatters:
+  enable:
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/gokcemkamisli/raft-scheduler
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

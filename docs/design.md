@@ -153,21 +153,31 @@ synced sector into zeros.
                               os files / sim disk
 ```
 
-| Package | Role | Pure |
-|---------|------|------|
-| `internal/raft` | Raft: elections, replication, configurations, reads | yes |
-| `internal/session` | Runs each client command at most once; wraps a state machine | yes |
-| `internal/sched` | Workflows, leases, and the timer table | yes |
-| `internal/store` | Log segments and the snapshot file, over an `FS` | no |
-| `internal/replica` | Executes effects in the one legal order; shared by production and simulation | no |
-| `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | - |
-| `internal/server` | gRPC, metrics, process lifecycle | no |
-| `client`, `worker` | Public Go libraries | no |
-| `internal/fencedstore` | The small outside resource of section 7.5 | - |
-| `cmd/schedd`, `cmd/schedctl` | Binaries | no |
+| Package | Role | Pure | May import |
+|---------|------|------|------------|
+| `internal/raft` | Raft: elections, replication, configurations, reads | yes | |
+| `internal/session` | Runs each client command at most once; wraps a state machine | yes | |
+| `internal/sched` | Workflows, leases, and the timer table | yes | |
+| `internal/store` | Log segments and the snapshot file, over an `FS` | no | `internal/raft` |
+| `internal/replica` | Executes effects in the one legal order; shared by production and simulation | no | `internal/raft` `internal/store` |
+| `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/session` `internal/sched` |
+| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/raft` `internal/store` `internal/replica` `internal/session` `internal/sched` |
+| `internal/fencedstore` | The small outside resource of section 7.5 | no | |
+| `internal/arch` | Tests that check this table | no | |
+| `client`, `worker` | Public Go libraries | no | |
+| `cmd/sim` | Runs simulations | no | `internal/sim` |
+| `cmd/schedd` | The server | no | `internal/server` |
+| `cmd/schedctl` | The command line client | no | `client` |
 
-Pure packages do not start goroutines, read clocks, use randomness they were not
-given, or range over a map where the order can be observed.
+`internal/arch` reads this table and fails if a package imports something else from
+this repository, or is missing here. For pure packages it also allows only a short
+list of standard packages, and rejects clock and global random functions, goroutines,
+channels, and ranging over a map. A map is read in the order of its sorted keys. The
+check has no exception for loops whose order does not matter: sorting there costs less
+than an argument why it is safe.
+
+`golangci-lint` checks that switches over message, command and state types name every
+case, that no error is ignored, and that each suppression names its rule and reason.
 
 Three interfaces are expected, each with two real implementations: `FS` (OS,
 simulated), `Transport` (gRPC, simulated) and `StateMachine` (the scheduler, and
