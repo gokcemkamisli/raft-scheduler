@@ -4,6 +4,9 @@ clean, so the second sync succeeds without writing anything (Rebello et al., ATC
 Profile: crash
 Runs: 60
 Caught by: each message is backed by durable state
+Caught by: a committed entry is durable on a quorum
+Caught by: a member recovers everything it has synced
+Caught by: a member stops only after a disk fault
 
 diff --git a/internal/store/snapshot.go b/internal/store/snapshot.go
 index a77551f..3ae20a3 100644

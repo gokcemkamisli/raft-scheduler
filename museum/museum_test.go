@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,14 +27,15 @@ func TestSimulatorCatchesEveryBug(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			field := func(name string) string {
-				m := regexp.MustCompile(`(?m)^` + name + `: (.+)$`).FindSubmatch(patch)
-				if m == nil {
+			fields := func(name string) (values []string) {
+				for _, m := range regexp.MustCompile(`(?m)^`+name+`: (.+)$`).FindAllSubmatch(patch, -1) {
+					values = append(values, string(m[1]))
+				}
+				if values == nil {
 					t.Fatalf("the patch has no line %q", name+": ...")
 				}
-				return string(m[1])
+				return values
 			}
-			check := field("Caught by")
 
 			dir := t.TempDir()
 			copyRepository(t, dir)
@@ -47,12 +49,15 @@ func TestSimulatorCatchesEveryBug(t *testing.T) {
 			if out, err := run(t, dir, "go", "build", "-o", "sim", "./cmd/sim"); err != nil {
 				t.Fatalf("the patched code does not build: %v\n%s", err, out)
 			}
-			out, err := run(t, dir, "./sim", "-profile", field("Profile"), "-runs", field("Runs"))
-			if err == nil || !strings.Contains(out, "sim: "+check) {
-				t.Fatalf("campaign ended with %v, want a violation of %q:\n%s", err, check, out)
+			out, err := run(t, dir, "./sim", "-profile", fields("Profile")[0], "-runs", fields("Runs")[0])
+			// One bug can break several checks. Which one notices it first depends on the seed.
+			checks := fields("Caught by")
+			i := slices.IndexFunc(checks, func(check string) bool { return strings.Contains(out, "sim: "+check) })
+			if err == nil || i < 0 {
+				t.Fatalf("campaign ended with %v, want a violation of one of %q:\n%s", err, checks, out)
 			}
 			t.Log(lastLines(out, 4))
-			if out, err := run(t, dir, "./sim", "-plan", "failure.json"); err == nil || !strings.Contains(out, "sim: "+check) {
+			if out, err := run(t, dir, "./sim", "-plan", "failure.json"); err == nil || !strings.Contains(out, "sim: "+checks[i]) {
 				t.Errorf("the shrunk plan ended with %v, want the same violation:\n%s", err, out)
 			}
 		})
