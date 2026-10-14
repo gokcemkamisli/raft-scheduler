@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"maps"
 	"math/rand/v2"
+	"strings"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
@@ -22,7 +23,10 @@ const (
 	opSyncDir diskOp = "syncdir"
 )
 
-const sectorSize = 512
+const (
+	sectorSize = 512
+	pageSize   = 4096
+)
 
 // disk is a store.FS that knows what a power loss would leave.
 type disk struct {
@@ -55,7 +59,7 @@ type file struct {
 	// syncFailed is set forever by a failed sync. The kernel may have marked the pages
 	// clean, so later syncs succeed without writing them.
 	syncFailed bool
-	// reported is the length that synced has been told about.
+	// reported is the length that synced has been told about, under this name.
 	reported int
 }
 
@@ -97,7 +101,7 @@ func (d *disk) Rename(from, to string) error {
 	if !ok {
 		return fmt.Errorf("rename %s: %w", from, fs.ErrNotExist)
 	}
-	f.name = to
+	f.name, f.reported = to, 0
 	// The change concerns this file, not whatever has the name after a crash.
 	d.change(f, func(dir map[string]*file) {
 		dir[to] = f
@@ -176,7 +180,9 @@ func (f *file) report() {
 	if f.disk.durable[f.name] == f && f.reported < f.durable {
 		added := f.content[f.reported:f.durable]
 		f.reported = f.durable
-		f.disk.newest = f
+		if strings.HasPrefix(f.name, "log-") {
+			f.disk.newest = f
+		}
 		f.disk.synced(f.name, added)
 	}
 }
@@ -194,15 +200,18 @@ func (d *disk) losePower(r *rand.Rand) {
 	}
 }
 
-// damage changes a bit of something that was synced, half of the time in the last
-// batch, where damage is easily mistaken for a torn write.
+// damage changes a bit of something that was synced. Half of the time it is in the last
+// page of the newest segment, where damage is easily mistaken for a torn write.
 func (d *disk) damage(r *rand.Rand) {
-	f := d.newest
-	if names := sortedKeys(d.durable); r.IntN(2) == 0 && len(names) > 0 {
-		f = d.durable[names[r.IntN(len(names))]]
+	f, from := d.newest, 0
+	if f != nil {
+		from = max(0, f.durable-pageSize)
 	}
-	if f != nil && f.durable > 0 {
-		f.content[r.IntN(f.durable)] ^= 1 << r.IntN(8)
+	if names := sortedKeys(d.durable); r.IntN(2) == 0 && len(names) > 0 {
+		f, from = d.durable[names[r.IntN(len(names))]], 0
+	}
+	if f != nil && f.durable > from {
+		f.content[from+r.IntN(f.durable-from)] ^= 1 << r.IntN(8)
 	}
 }
 

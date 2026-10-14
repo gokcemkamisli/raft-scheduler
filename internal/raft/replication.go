@@ -7,7 +7,8 @@ import (
 )
 
 // maxUnanswered bounds the AppendEntries sent to one follower without an answer. A
-// heartbeat starts the count again, because the messages may be lost.
+// heartbeat starts the count again, because the messages may be lost. The parts of a
+// snapshot are sent one at a time.
 const maxUnanswered = 16
 
 // follower is what the leader knows about another member.
@@ -16,6 +17,13 @@ type follower struct {
 	matchIndex uint64
 	lastHeard  time.Duration
 	unanswered int
+	transfer   *transfer // of a snapshot, if one has begun
+}
+
+// transfer goes on with its snapshot even if the leader has a newer one by now.
+type transfer struct {
+	Snapshot
+	offset int
 }
 
 func (r *Raft) becomeLeader() {
@@ -46,32 +54,66 @@ func (r *Raft) heardRecently(id MemberID) bool {
 func (r *Raft) sendNewEntries() {
 	for _, m := range r.log.configuration().Members {
 		f := r.followers[m.ID]
-		for m.ID != r.ID && f.nextIndex <= r.log.last().Index && f.unanswered < maxUnanswered {
-			r.sendAppendEntries(m.ID)
-			f.unanswered++
+		for m.ID != r.ID && f.nextIndex <= r.log.last().Index && f.unanswered < r.allowedUnanswered(f) {
+			r.sendNext(m.ID)
 		}
 	}
 }
 
-// sendHeartbeats sends every follower one AppendEntries, empty if there is
-// nothing new. If an earlier message was lost, the consistency check fails and
+func (r *Raft) allowedUnanswered(f *follower) int {
+	if r.needsSnapshot(f) {
+		return 1
+	}
+	return maxUnanswered
+}
+
+// needsSnapshot reports whether the log no longer holds the entries, or the term of the
+// entry before them, that the follower needs next.
+func (r *Raft) needsSnapshot(f *follower) bool { return f.nextIndex <= r.log.base() }
+
+// sendHeartbeats sends every follower one message, an empty AppendEntries if there
+// is nothing new. If an earlier message was lost, the consistency check fails and
 // the follower's answer moves nextIndex back.
 func (r *Raft) sendHeartbeats() {
 	r.heartbeatDeadline = r.now + r.Timing.HeartbeatInterval
 	for _, m := range r.log.configuration().Members {
 		if m.ID != r.ID {
 			r.followers[m.ID].unanswered = 0
-			r.sendAppendEntries(m.ID)
+			r.sendNext(m.ID)
 		}
 	}
 }
 
+// sendNext sends a follower the next entries or the next part of a snapshot.
+func (r *Raft) sendNext(to MemberID) {
+	f := r.followers[to]
+	f.unanswered++
+	if r.needsSnapshot(f) {
+		r.sendSnapshot(to)
+	} else {
+		r.sendAppendEntries(to)
+	}
+}
+
+func (r *Raft) sendSnapshot(to MemberID) {
+	f := r.followers[to]
+	if f.transfer == nil {
+		f.transfer = &transfer{Snapshot: r.snapshot}
+	}
+	t := f.transfer
+	end := min(t.offset+r.ChunkBytes, len(t.State))
+	r.out.Appends = append(r.out.Appends, Message{
+		From: r.ID, To: to, Term: r.hardState.CurrentTerm,
+		Body: InstallSnapshot{
+			LastIncludedIndex: t.LastIncludedIndex, LastIncludedTerm: t.LastIncludedTerm, Configuration: t.Configuration,
+			Offset: t.offset, Data: t.State[t.offset:end:end], Done: end == len(t.State),
+		},
+	})
+}
+
 func (r *Raft) sendAppendEntries(to MemberID) {
 	f := r.followers[to]
-	prev, ok := r.log.at(f.nextIndex - 1)
-	if !ok {
-		panic(fmt.Sprintf("raft: member %d needs entry %d, log starts after %d", to, f.nextIndex-1, r.log.base()))
-	}
+	prev, _ := r.log.at(f.nextIndex - 1)
 	entries := r.log.from(f.nextIndex, r.MaxAppendBytes)
 	f.nextIndex += uint64(len(entries))
 	r.out.Appends = append(r.out.Appends, Message{
@@ -80,10 +122,12 @@ func (r *Raft) sendAppendEntries(to MemberID) {
 	})
 }
 
-func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
+// followSender makes the member a follower of the leader that has sent m. It returns
+// false if m is from a deposed one.
+func (r *Raft) followSender(m Message) bool {
 	if m.Term < r.hardState.CurrentTerm {
 		r.send(m.From, r.hardState.CurrentTerm, StaleTerm{})
-		return
+		return false
 	}
 	if r.role == Leader {
 		panic(fmt.Sprintf("raft: members %d and %d both lead term %d", r.ID, m.From, m.Term))
@@ -91,7 +135,13 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
 	r.becomeFollower(m.Term, m.From)
 	r.leaderContact = r.now
 	r.resetElectionDeadline()
+	return true
+}
 
+func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
+	if !r.followSender(m) {
+		return
+	}
 	// Committed entries are the same everywhere, so they need no check, and the log
 	// may no longer hold them.
 	if prev, ok := r.log.at(b.PrevLogIndex); b.PrevLogIndex > r.commitIndex && (!ok || prev.Term != b.PrevLogTerm) {
@@ -137,6 +187,9 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
 	if b.Success {
 		f.matchIndex = max(f.matchIndex, b.MatchIndex)
 		f.nextIndex = max(f.nextIndex, f.matchIndex+1)
+		if f.transfer != nil && f.matchIndex >= f.transfer.LastIncludedIndex {
+			f.transfer = nil
+		}
 		r.advanceCommitIndex()
 		return
 	}
@@ -149,6 +202,58 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
 	}
 	// The conflict lies at or before PrevLogIndex, so nextIndex moves back.
 	f.nextIndex = max(f.matchIndex+1, min(next, b.PrevLogIndex))
+}
+
+func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
+	if !r.followSender(m) {
+		return
+	}
+	// A member that has everything must not go back to the snapshot, however late the
+	// message is: it may have acknowledged entries after it.
+	have, ok := r.log.at(b.LastIncludedIndex)
+	if b.LastIncludedIndex <= r.commitIndex || ok && have.Term == b.LastIncludedTerm {
+		r.commitIndex = max(r.commitIndex, b.LastIncludedIndex)
+		r.incoming = nil
+		r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: b.LastIncludedIndex, PrevLogIndex: b.LastIncludedIndex})
+		return
+	}
+
+	s := r.incoming
+	if s == nil || s.LastIncludedIndex != b.LastIncludedIndex || s.LastIncludedTerm != b.LastIncludedTerm {
+		s = &Snapshot{LastIncludedIndex: b.LastIncludedIndex, LastIncludedTerm: b.LastIncludedTerm, Configuration: b.Configuration}
+		r.incoming = s
+	}
+	if b.Offset == len(s.State) {
+		s.State = append(s.State, b.Data...)
+		if b.Done {
+			r.install(*s)
+			r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: s.LastIncludedIndex, PrevLogIndex: s.LastIncludedIndex})
+			return
+		}
+	}
+	r.send(m.From, m.Term, InstallSnapshotReply{LastIncludedIndex: s.LastIncludedIndex, NextOffset: len(s.State)})
+}
+
+// install replaces the whole log. It held no committed entry after the end of the
+// snapshot: then it would have held the entry at the end, too.
+func (r *Raft) install(s Snapshot) {
+	r.incoming = nil
+	r.snapshot = s
+	r.log = newLog(State{Snapshot: s})
+	r.commitIndex, r.lastApplied = s.LastIncludedIndex, s.LastIncludedIndex
+	r.out.Snapshot = &s
+}
+
+func (r *Raft) handleInstallSnapshotReply(from MemberID, b InstallSnapshotReply) {
+	f := r.followers[from]
+	if f == nil {
+		return
+	}
+	f.lastHeard = r.now
+	f.unanswered = max(0, f.unanswered-1)
+	if f.transfer != nil && f.transfer.LastIncludedIndex == b.LastIncludedIndex {
+		f.transfer.offset = b.NextOffset
+	}
 }
 
 // advanceCommitIndex commits the highest entry that a quorum has made durable, if

@@ -17,6 +17,7 @@ const (
 	segmentPrefix = "log-"
 	// Files with these names are garbage after a crash.
 	snapshotTemp = "snapshot.tmp"
+	incomingTemp = "incoming.tmp"
 	segmentTemp  = "log.tmp"
 )
 
@@ -59,7 +60,6 @@ func segmentName(number uint64) string { return segmentPrefix + strconv.FormatUi
 // Recovered is the state that a snapshot and the batches after it add up to.
 type Recovered struct {
 	Snapshot raft.Snapshot
-	State    []byte // of the state machine, at the snapshot
 	// Entries may start before the end of the snapshot, never after it.
 	Entries   []raft.Entry
 	HardState raft.HardState
@@ -125,14 +125,14 @@ func (r *Recovered) checkEntries() error {
 
 // Create makes the directory that of a new member with the given snapshot. It may be
 // repeated until it has succeeded once.
-func Create(fsys FS, o Options, s raft.Snapshot, state []byte) error {
-	if err := create(fsys, o, s, state); err != nil {
+func Create(fsys FS, o Options, s raft.Snapshot) error {
+	if err := create(fsys, o, s); err != nil {
 		return fmt.Errorf("creating store: %w", err)
 	}
 	return nil
 }
 
-func create(fsys FS, o Options, s raft.Snapshot, state []byte) error {
+func create(fsys FS, o Options, s raft.Snapshot) error {
 	const first = 1
 	f, err := fsys.Create(segmentName(first))
 	if err != nil {
@@ -144,16 +144,7 @@ func create(fsys FS, o Options, s raft.Snapshot, state []byte) error {
 	if err := errors.Join(f.Close(), fsys.SyncDir()); err != nil {
 		return err
 	}
-	w, err := newSnapshotWriter(fsys, snapshotTemp)
-	if err != nil {
-		return err
-	}
-	for chunk := range slices.Chunk(state, o.ChunkBytes) {
-		if err := w.addChunk(chunk); err != nil {
-			return err
-		}
-	}
-	return w.publish(trailer{first, s})
+	return writeSnapshot(fsys, snapshotTemp, o.ChunkBytes, first, s)
 }
 
 // Load reads what Open would recover and changes nothing.
@@ -186,17 +177,17 @@ func load(fsys FS) (f files, r Recovered, err error) {
 	}
 	slices.Sort(numbers)
 
-	root, state, content, err := readSnapshot(fsys)
+	logStart, snapshot, content, err := readSnapshot(fsys)
 	if errors.Is(err, fs.ErrNotExist) {
 		return files{}, Recovered{}, checkNew(fsys, numbers)
 	} else if err != nil {
 		return files{}, Recovered{}, fmt.Errorf("reading snapshot: %w", err)
 	}
 	f.snapshot = content
-	r = Recovered{Snapshot: root.Snapshot, State: state, Batches: root.logStart - 1}
+	r = Recovered{Snapshot: snapshot, Batches: logStart - 1}
 
 	for _, n := range numbers {
-		if n < root.logStart {
+		if n < logStart {
 			continue // Garbage that came back, or was not removed yet.
 		}
 		// A segment begins after the last batch before it was synced, so only the last
@@ -215,8 +206,8 @@ func load(fsys FS) (f files, r Recovered, err error) {
 		r.Torn = size < len(content)
 		f.segments, f.last = append(f.segments, segment{n, low}), content[:size]
 	}
-	if r.Batches < root.logStart {
-		return files{}, Recovered{}, fmt.Errorf("segment %d is missing: %w", root.logStart, ErrDamaged)
+	if r.Batches < logStart {
+		return files{}, Recovered{}, fmt.Errorf("segment %d is missing: %w", logStart, ErrDamaged)
 	}
 	return f, r, r.checkEntries()
 }
@@ -316,32 +307,38 @@ func (s *Store) append(hs raft.HardState, entries []raft.Entry, newSegment bool)
 
 // saving is a snapshot that is being written, one chunk at a time.
 type saving struct {
-	w     *snapshotWriter
-	state []byte // what is left to write
-	trailer
+	w        *snapshotWriter
+	rest     []byte // of the state
+	snapshot raft.Snapshot
+	logStart uint64
 }
 
 // BeginSave starts to replace the snapshot. The log keeps the entries from firstKept
 // on, which must not be above the end of the snapshot plus one. A save in progress is
 // abandoned.
-func (s *Store) BeginSave(snapshot raft.Snapshot, state []byte, firstKept uint64) error {
+func (s *Store) BeginSave(snapshot raft.Snapshot, firstKept uint64) error {
 	w, err := newSnapshotWriter(s.fs, snapshotTemp)
 	if err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
 	}
-	s.saving = &saving{w, state, trailer{s.segments[s.oldestNeeded(firstKept)].number, snapshot}}
+	s.saving = &saving{w, snapshot.State, snapshot, s.segments[s.oldestNeeded(firstKept)].number}
 	return nil
 }
 
 // oldestNeeded returns the position of the segment with the entry at firstKept. Later
-// entries were written after it. Without such an entry only the current segment is
-// needed, because its batches repeat the hard state.
+// entries were written after it. If the log has only later ones, that is the segment
+// with the first of them, and without any entry only the current one, for its hard state.
 //
-// The entry is in the newest segment with an entry at or below it: whatever wrote that
+// An entry at firstKept is in the newest segment with an entry at or below it: whatever wrote that
 // lower entry also removed firstKept, which was then written again.
 func (s *Store) oldestNeeded(firstKept uint64) int {
 	for i, g := range slices.Backward(s.segments) {
 		if g.low <= firstKept {
+			return i
+		}
+	}
+	for i, g := range s.segments {
+		if g.low != noEntries {
 			return i
 		}
 	}
@@ -362,16 +359,39 @@ func (s *Store) ContinueSave() error {
 
 func (s *Store) continueSave() error {
 	v := s.saving
-	if n := min(len(v.state), s.ChunkBytes); n > 0 {
-		chunk := v.state[:n]
-		v.state = v.state[n:]
+	if n := min(len(v.rest), s.ChunkBytes); n > 0 {
+		chunk := v.rest[:n]
+		v.rest = v.rest[n:]
 		return v.w.addChunk(chunk)
 	}
 	s.saving = nil
-	if err := v.w.publish(v.trailer); err != nil {
+	if err := v.w.publish(v.logStart, v.snapshot); err != nil {
 		return err
 	}
 	return s.removeBefore(v.logStart)
+}
+
+// Install replaces the snapshot and the whole log by a snapshot from the leader. A save
+// in progress is abandoned.
+func (s *Store) Install(hs raft.HardState, snapshot raft.Snapshot) error {
+	if err := s.install(hs, snapshot); err != nil {
+		return fmt.Errorf("installing snapshot: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) install(hs raft.HardState, snapshot raft.Snapshot) error {
+	s.saving = nil
+	// The new log is a segment without entries. Until the snapshot has its name, it is
+	// just another batch of the old log.
+	logStart := s.next
+	if err := s.append(hs, nil, true); err != nil {
+		return err
+	}
+	if err := writeSnapshot(s.fs, incomingTemp, s.ChunkBytes, logStart, snapshot); err != nil {
+		return err
+	}
+	return s.removeBefore(logStart)
 }
 
 func (s *Store) removeBefore(logStart uint64) error {

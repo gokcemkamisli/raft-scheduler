@@ -1,0 +1,20 @@
+A member installs every snapshot it does not find in its log. After it has compacted the
+log, a late copy of an old snapshot looks like news and takes the member back.
+
+Profile: partition
+Runs: 60
+Caught by: commitIndex never decreases
+
+diff --git a/internal/raft/replication.go b/internal/raft/replication.go
+index cfba4e9..142d90e 100644
+--- a/internal/raft/replication.go
++++ b/internal/raft/replication.go
+@@ -211,7 +211,7 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
+ 	// A member that has everything must not go back to the snapshot, however late the
+ 	// message is: it may have acknowledged entries after it.
+ 	have, ok := r.log.at(b.LastIncludedIndex)
+-	if b.LastIncludedIndex <= r.commitIndex || ok && have.Term == b.LastIncludedTerm {
++	if ok && have.Term == b.LastIncludedTerm {
+ 		r.commitIndex = max(r.commitIndex, b.LastIncludedIndex)
+ 		r.incoming = nil
+ 		r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: b.LastIncludedIndex, PrevLogIndex: b.LastIncludedIndex})

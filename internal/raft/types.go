@@ -40,18 +40,20 @@ type HardState struct {
 	VotedFor    MemberID
 }
 
-// Snapshot describes the prefix of the log that a snapshot replaces.
+// Snapshot replaces a prefix of the log (§7).
 type Snapshot struct {
 	LastIncludedIndex uint64
 	LastIncludedTerm  uint64
-	Configuration     Configuration
+	Configuration     Configuration // in effect at LastIncludedIndex
+	State             []byte        // of the state machine
 }
 
 // State is what a member recovers from its disk.
 type State struct {
 	HardState HardState
 	Snapshot  Snapshot
-	Entries   []Entry
+	// Entries continue the snapshot. They may start before its end, but not after it.
+	Entries []Entry
 }
 
 // Message is sent from one member to another. Term is the sender's current term,
@@ -115,18 +117,38 @@ type AppendEntriesReply struct {
 	ConflictIndex uint64
 }
 
-// StaleTerm refuses an AppendEntries of an older term. It is not a failed
+// InstallSnapshot carries a part of the leader's snapshot to a follower that needs
+// entries the leader no longer has (§7). It serves as heartbeat too.
+type InstallSnapshot struct {
+	LastIncludedIndex uint64
+	LastIncludedTerm  uint64
+	Configuration     Configuration
+	Offset            int
+	Data              []byte
+	Done              bool // Data is the last part.
+}
+
+// InstallSnapshotReply asks for the part at NextOffset. A follower that has everything
+// up to LastIncludedIndex answers with a successful AppendEntriesReply instead.
+type InstallSnapshotReply struct {
+	LastIncludedIndex uint64
+	NextOffset        int
+}
+
+// StaleTerm refuses an AppendEntries or InstallSnapshot of an older term. It is not a failed
 // AppendEntriesReply, because it says nothing about the log: it carries the term of
 // the member that refuses, and by the time it arrives the receiver may lead that term.
 type StaleTerm struct{}
 
-func (StaleTerm) isBody()          {}
-func (PreVote) isBody()            {}
-func (PreVoteReply) isBody()       {}
-func (RequestVote) isBody()        {}
-func (RequestVoteReply) isBody()   {}
-func (AppendEntries) isBody()      {}
-func (AppendEntriesReply) isBody() {}
+func (StaleTerm) isBody()            {}
+func (PreVote) isBody()              {}
+func (PreVoteReply) isBody()         {}
+func (RequestVote) isBody()          {}
+func (RequestVoteReply) isBody()     {}
+func (AppendEntries) isBody()        {}
+func (AppendEntriesReply) isBody()   {}
+func (InstallSnapshot) isBody()      {}
+func (InstallSnapshotReply) isBody() {}
 
 // Output is what the owner of a Raft value has to do. The fields are listed in
 // the order in which they must be handled. Handling them in another order breaks
@@ -136,10 +158,11 @@ type Output struct {
 	// followers may write the entries while the leader does.
 	Appends []Message
 
-	// HardState and Entries must be written and synced together if MustPersist
-	// is set. Entries replace everything from the first one's index on. Persisted
-	// must be called when the sync has returned.
+	// If MustPersist is set, Snapshot, HardState and Entries must be made durable, and
+	// then Persisted must be called. A Snapshot that is not nil replaces the whole log.
+	// After that, Entries replace everything from the first one's index on.
 	MustPersist bool
+	Snapshot    *Snapshot
 	HardState   HardState
 	Entries     []Entry
 
@@ -147,7 +170,8 @@ type Output struct {
 	// before the sync has returned.
 	Messages []Message
 
-	// Committed entries must be applied in order.
+	// Committed entries must be applied in order, after the state of Snapshot has
+	// replaced that of the state machine.
 	Committed []Entry
 }
 
@@ -171,6 +195,7 @@ type Status struct {
 	Role        Role
 	CurrentTerm uint64
 	Leader      MemberID // heard from recently, or 0
+	BaseIndex   uint64   // The log holds the entries after it.
 	CommitIndex uint64
 	LastIndex   uint64
 }

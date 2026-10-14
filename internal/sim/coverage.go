@@ -12,13 +12,21 @@ const (
 	VoteSyncedNotSent    Situation = "vote synced, not sent"
 	EntriesSyncedNotSent Situation = "entries synced, answer not sent"
 	SegmentNotDurable    Situation = "new segment synced, its name not"
+	SaveNotSynced        Situation = "saving: part written, not synced"
+	SaveNotRenamed       Situation = "saving: snapshot synced, not renamed"
+	InstallNotSynced     Situation = "installing: part written, not synced"
+	InstallNotRenamed    Situation = "installing: snapshot synced, not renamed"
+	SnapshotNotDurable   Situation = "snapshot renamed, directory not synced"
+	SegmentNotRemoved    Situation = "snapshot in place, old segments not removed"
 	// Recovery replaces the snapshot and the last segment by copies.
 	CopyNotSynced  Situation = "recovery: copy written, not synced"
 	CopyNotRenamed Situation = "recovery: copy synced, not renamed"
 	CopyNotDurable Situation = "recovery: copy renamed, directory not synced"
 )
 
-var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, SegmentNotDurable, CopyNotSynced, CopyNotRenamed, CopyNotDurable}
+var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, SegmentNotDurable,
+	SaveNotSynced, SaveNotRenamed, InstallNotSynced, InstallNotRenamed, SnapshotNotDurable, SegmentNotRemoved,
+	CopyNotSynced, CopyNotRenamed, CopyNotDurable}
 
 // Situations that count whenever they occur.
 const (
@@ -37,6 +45,8 @@ const (
 	OldTermMessage      Situation = "a message of an old term arrives"
 	EntriesRejected     Situation = "a follower rejects entries that do not fit its log"
 	AllDown             Situation = "all members are down"
+	SnapshotInstalled   Situation = "a follower installs a snapshot"
+	OldSnapshot         Situation = "a snapshot arrives that ends before the log begins"
 	DiskFailed          Situation = "a member stops because its disk failed"
 	PowerLossAfterError Situation = "power loss after an earlier disk failure"
 	DamageFound         Situation = "a member finds damage and stops for good"
@@ -47,6 +57,6 @@ func Situations() []Situation {
 	return append([]Situation{
 		LeaderElected, LeaderAtRisk, TornBatch, OldTermOnMajority, OldTermOverwritten, ConflictOverwritten, TwoLeaders,
 		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected, AllDown,
-		DiskFailed, PowerLossAfterError, DamageFound,
+		SnapshotInstalled, OldSnapshot, DiskFailed, PowerLossAfterError, DamageFound,
 	}, crashPoints...)
 }

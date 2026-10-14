@@ -13,6 +13,8 @@ type Options struct {
 	// MaxAppendBytes bounds the entries in one AppendEntries. One entry is always
 	// sent, however large it is.
 	MaxAppendBytes int
+	// ChunkBytes is the part of a snapshot in one InstallSnapshot.
+	ChunkBytes int
 	// Rand draws election timeouts.
 	Rand *rand.Rand
 }
@@ -24,6 +26,7 @@ type Raft struct {
 	// Persistent state (Figure 2).
 	hardState HardState
 	log       *raftLog
+	snapshot  Snapshot
 
 	// Volatile state (Figure 2). lastApplied is the last entry handed out for
 	// application. Neither index ever decreases.
@@ -36,6 +39,8 @@ type Raft struct {
 	now              time.Duration
 	electionDeadline time.Duration
 	leaderContact    time.Duration // when the current leader was last heard
+
+	incoming *Snapshot // the parts received so far, if any
 
 	votes map[MemberID]bool // granted to this member as (pre-)candidate
 
@@ -62,6 +67,7 @@ func New(o Options, s State, now time.Duration) *Raft {
 		Options:     o,
 		hardState:   s.HardState,
 		log:         newLog(s),
+		snapshot:    s.Snapshot,
 		commitIndex: s.Snapshot.LastIncludedIndex,
 		lastApplied: s.Snapshot.LastIncludedIndex,
 		now:         now,
@@ -77,6 +83,7 @@ func (r *Raft) Status() Status {
 	s := Status{
 		Role:        r.role,
 		CurrentTerm: r.hardState.CurrentTerm,
+		BaseIndex:   r.log.base(),
 		CommitIndex: r.commitIndex,
 		LastIndex:   r.log.last().Index,
 	}
@@ -91,6 +98,22 @@ func (r *Raft) Entry(index uint64) (Entry, bool) { return r.log.at(index) }
 
 // Configuration returns the latest configuration in the log.
 func (r *Raft) Configuration() Configuration { return r.log.configuration() }
+
+// NextSnapshot describes a snapshot at the last applied entry, without its state. base
+// is where the log may start once the snapshot is durable, with the given number of
+// entries kept before its end.
+func (r *Raft) NextSnapshot(keep uint64) (s Snapshot, base uint64) {
+	last, _ := r.log.at(r.lastApplied)
+	s = Snapshot{LastIncludedIndex: last.Index, LastIncludedTerm: last.Term, Configuration: r.log.configurationAt(last.Index)}
+	return s, max(r.log.base(), last.Index-min(last.Index, keep))
+}
+
+// Compact tells the member that the snapshot s is durable, so that it can forget the
+// entries up to base.
+func (r *Raft) Compact(s Snapshot, base uint64) {
+	r.snapshot = s
+	r.log.compact(base)
+}
 
 // Propose appends a command to the leader's log and returns its position. The
 // command is chosen once an entry with this index and term is committed. Propose
@@ -116,7 +139,7 @@ func (r *Raft) Output() (Output, bool) {
 		out.Entries = r.log.between(r.log.unsaved, last)
 		r.log.unsaved = last + 1
 	}
-	if len(out.Entries) > 0 || r.hardState != r.durable.HardState {
+	if out.Snapshot != nil || len(out.Entries) > 0 || r.hardState != r.durable.HardState {
 		out.MustPersist = true
 		out.HardState = r.hardState
 		r.handedOut = durableState{r.hardState, last}
@@ -185,6 +208,12 @@ func (r *Raft) Step(now time.Duration, m Message) {
 		if r.role == Leader && current {
 			r.handleAppendEntriesReply(m.From, b)
 		}
+	case InstallSnapshot:
+		r.handleInstallSnapshot(m, b)
+	case InstallSnapshotReply:
+		if r.role == Leader && current {
+			r.handleInstallSnapshotReply(m.From, b)
+		}
 	case StaleTerm: // Only its term matters.
 	default:
 		panic(fmt.Sprintf("raft: unknown message %T", b))
@@ -203,7 +232,7 @@ func (r *Raft) ignoresTermOf(m Message) bool {
 		return b.VoteGranted
 	case RequestVote:
 		return r.hasLeader()
-	case RequestVoteReply, AppendEntries, AppendEntriesReply, StaleTerm:
+	case RequestVoteReply, AppendEntries, AppendEntriesReply, InstallSnapshot, InstallSnapshotReply, StaleTerm:
 		return false
 	default:
 		panic(fmt.Sprintf("raft: unknown message %T", b))

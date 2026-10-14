@@ -104,6 +104,22 @@ func (o *oracle) diskEntry(n int, index uint64) (raft.Entry, bool) {
 	return entries[index-entries[0].Index], true
 }
 
+// covers reports whether a member holds the entry at p durably, in its log or as part
+// of its snapshot.
+func (o *oracle) covers(n int, p position) bool {
+	e, ok := o.diskEntry(n, p.index)
+	return ok && e.Term == p.term || p.index <= o.disks[n].Snapshot.LastIncludedIndex
+}
+
+// prevTerm returns the term of the entry before index on a member's disk.
+func (o *oracle) prevTerm(n int, index uint64) uint64 {
+	if s := o.disks[n].Snapshot; s.LastIncludedIndex == index-1 {
+		return s.LastIncludedTerm
+	}
+	e, _ := o.diskEntry(n, index-1)
+	return e.Term
+}
+
 // recovered notes what is on a member's disk after it has started.
 func (o *oracle) recovered(n *node) {
 	r, err := store.Load(n.disk.certain())
@@ -119,8 +135,15 @@ func (o *oracle) recovered(n *node) {
 
 // synced notes the batch that a member has just made durable.
 func (o *oracle) synced(n *node, name string, added []byte) {
-	if !n.up || !strings.HasPrefix(name, "log-") {
+	if !n.up {
 		return // Recovery writes copies; see recovered.
+	}
+	if name == "snapshot" {
+		o.recovered(n) // What a restart would find now.
+		return
+	}
+	if !strings.HasPrefix(name, "log-") {
+		return
 	}
 	disk := &o.disks[n.number]
 	batch := store.Recovered{Batches: disk.Batches}
@@ -142,8 +165,7 @@ func (o *oracle) synced(n *node, name string, added []byte) {
 		o.fail(checkOneVote, "member %d replaces %+v by %+v", n.id, before, hs)
 	}
 	for _, e := range batch.Entries {
-		prev, _ := o.diskEntry(n.number, e.Index-1)
-		now := seenEntry{e, prev.Term}
+		now := seenEntry{e, o.prevTerm(n.number, e.Index)}
 		if seen, ok := o.entries[position{e.Index, e.Term}]; !ok {
 			o.entries[position{e.Index, e.Term}] = now
 		} else if seen.prevTerm != now.prevTerm || seen.entry.Kind != e.Kind || !bytes.Equal(seen.entry.Data, e.Data) {
@@ -194,15 +216,18 @@ func (o *oracle) sending(n *node, m raft.Message) {
 	case raft.AppendEntries:
 		backed = votedFor(n.id)
 		o.leads(n, m.Term)
+	case raft.InstallSnapshot:
+		backed = votedFor(n.id)
+	case raft.InstallSnapshotReply:
 	case raft.AppendEntriesReply:
 		have, ok := o.diskEntry(n.number, b.MatchIndex)
-		if backed && b.Success && hs.CurrentTerm == m.Term && b.MatchIndex >= firstIndex {
+		if backed && b.Success && hs.CurrentTerm == m.Term && b.MatchIndex > disk.Snapshot.LastIncludedIndex {
 			backed = ok
 			// Having some entry there is not enough. It must be the leader's.
 			leader := o.w.nodes[m.To-1]
 			if s := leader.last; ok && leader.up && s.Role == raft.Leader && s.CurrentTerm == m.Term {
-				want, _ := leader.raft.Entry(b.MatchIndex)
-				backed = have.Term == want.Term
+				want, ok := leader.raft.Entry(b.MatchIndex)
+				backed = !ok || have.Term == want.Term
 			}
 		}
 	}
@@ -261,7 +286,7 @@ func (o *oracle) elected(n *node, now raft.Status) {
 		if e.in >= now.CurrentTerm {
 			break
 		}
-		if have, _ := n.raft.Entry(e.Index); have.Term != e.Term {
+		if have, ok := n.raft.Entry(e.Index); have.Term != e.Term && (ok || e.Index > now.BaseIndex) {
 			o.fail(checkCompleteness, "leader %d of term %d has term %d at index %d, committed was term %d", n.id, now.CurrentTerm, have.Term, e.Index, e.Term)
 			return
 		}
@@ -302,8 +327,7 @@ func (o *oracle) lookForFigure8(n *node, now raft.Status) {
 
 func (o *oracle) onQuorum(n *node, p position) bool {
 	return n.raft.Configuration().HasQuorum(func(id raft.MemberID) bool {
-		e, ok := o.diskEntry(int(id)-1, p.index)
-		return ok && e.Term == p.term
+		return o.covers(int(id)-1, p)
 	})
 }
 
@@ -314,7 +338,14 @@ func (o *oracle) commits(n *node) {
 	if commitIndex < n.committed {
 		o.fail(checkMonotonic, "member %d went from %d to %d", n.id, n.committed, commitIndex)
 	}
-	for n.committed < commitIndex {
+	if now.BaseIndex > n.committed { // It has installed a snapshot.
+		base, _ := n.raft.Entry(now.BaseIndex)
+		if now.BaseIndex > o.committedIndex() || o.committed[now.BaseIndex-firstIndex].Term != base.Term {
+			o.fail(checkSameCommitted, "member %d has a snapshot at %d of term %d", n.id, base.Index, base.Term)
+		}
+		n.committed = now.BaseIndex
+	}
+	for n.committed < commitIndex && o.violation == nil {
 		n.committed++
 		e, _ := n.raft.Entry(n.committed)
 		if n.committed <= o.committedIndex() {
@@ -337,6 +368,17 @@ func (o *oracle) applied(n *node, index, digest uint64) {
 		o.fail(checkSameState, "member %d differs at index %d", n.id, index)
 	}
 	o.digests[index] = digest
+}
+
+// restored checks the state in a snapshot that a member takes over. If it has just
+// started, the entries behind it are applied again.
+func (o *oracle) restored(n *node, index, digest uint64) {
+	if have, ok := o.digests[index]; !ok || have != digest {
+		o.fail(checkSameState, "member %d has a snapshot that differs at index %d", n.id, index)
+	}
+	if n.up {
+		o.w.cover(SnapshotInstalled)
+	}
 }
 
 func (o *oracle) acknowledged(command string) {

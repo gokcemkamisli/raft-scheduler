@@ -1,15 +1,20 @@
 package raft
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
-// raftLog is the log after the snapshot, in memory.
+// raftLog is the end of the log, in memory. It starts at or before the end of the
+// snapshot, so that a short outage of a follower needs no snapshot.
 type raftLog struct {
-	// entries[0] stands for the last entry of the snapshot. Only its index and
-	// term are meaningful.
+	// entries[0] stands for the entry before the first one that is still there. Only
+	// its index and term are meaningful.
 	entries []Entry
 
-	// configurations holds the configuration of the snapshot, followed by every
-	// one in the log. The last one is in effect as soon as it is appended (§6).
+	// configurations holds the configuration at the base or a later one that the
+	// snapshot includes, followed by every newer one in the log. The last one is in
+	// effect as soon as it is appended (§6).
 	configurations []configurationAt
 
 	// unsaved is the first index that has not been handed out for writing.
@@ -22,12 +27,15 @@ type configurationAt struct {
 }
 
 func newLog(s State) *raftLog {
-	base := Entry{Index: s.Snapshot.LastIncludedIndex, Term: s.Snapshot.LastIncludedTerm}
+	base, entries := Entry{Index: s.Snapshot.LastIncludedIndex, Term: s.Snapshot.LastIncludedTerm}, s.Entries
+	if len(entries) > 0 && entries[0].Index <= base.Index {
+		base, entries = entries[0], entries[1:]
+	}
 	l := &raftLog{
 		entries:        []Entry{base},
-		configurations: []configurationAt{{base.Index, s.Snapshot.Configuration}},
+		configurations: []configurationAt{{s.Snapshot.LastIncludedIndex, s.Snapshot.Configuration}},
 	}
-	for _, e := range s.Entries {
+	for _, e := range entries {
 		l.append(e)
 	}
 	l.unsaved = l.last().Index + 1
@@ -72,7 +80,7 @@ func (l *raftLog) append(e Entry) {
 	if e.Index != l.last().Index+1 {
 		panic(fmt.Sprintf("raft: append of entry %d after %d", e.Index, l.last().Index))
 	}
-	if e.Kind == EntryConfiguration {
+	if e.Kind == EntryConfiguration && e.Index > l.configurations[0].index {
 		c, err := DecodeConfiguration(e.Data)
 		if err != nil {
 			panic(fmt.Sprintf("raft: entry %d: %v", e.Index, err))
@@ -92,6 +100,23 @@ func (l *raftLog) truncate(index uint64) {
 		l.configurations = l.configurations[:len(l.configurations)-1]
 	}
 	l.unsaved = min(l.unsaved, index)
+}
+
+// configurationAt returns the configuration that is in effect at an applied index.
+func (l *raftLog) configurationAt(index uint64) Configuration {
+	i := len(l.configurations) - 1
+	for l.configurations[i].index > index {
+		i--
+	}
+	return l.configurations[i].Configuration
+}
+
+// compact forgets the entries up to base, but remembers the term of the last one.
+func (l *raftLog) compact(base uint64) {
+	l.entries = slices.Clone(l.entries[base-l.base():])
+	for len(l.configurations) > 1 && l.configurations[1].index <= base {
+		l.configurations = l.configurations[1:]
+	}
 }
 
 // firstOfTerm returns the first index in the log with the same term as the entry at

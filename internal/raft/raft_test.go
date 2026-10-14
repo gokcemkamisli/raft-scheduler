@@ -26,6 +26,7 @@ func newMember(id MemberID, n int, hs HardState, entries ...Entry) *Raft {
 		ID:             id,
 		Timing:         Timing{ElectionTimeout: electionTimeout, HeartbeatInterval: electionTimeout / 10},
 		MaxAppendBytes: 1 << 20,
+		ChunkBytes:     3,
 		Rand:           rand.New(rand.NewPCG(uint64(id), 0)),
 	}, State{HardState: hs, Snapshot: Snapshot{LastIncludedIndex: 1, Configuration: c}, Entries: entries}, 0)
 }

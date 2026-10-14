@@ -3,6 +3,7 @@ package sim
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -12,23 +13,24 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
-// history is what a script has stored, with its last step done and not done.
+type stored struct {
+	hardState raft.HardState
+	log       []raft.Entry
+}
+
+// history knows what a crash may leave of what a script has stored.
 type history struct {
-	hardStates [2]raft.HardState
-	logs       [2][]raft.Entry
-	states     map[uint64]string // of the snapshots that may be the current one
+	possible []stored          // the last completed step first, then the one in progress
+	states   map[uint64]string // of the snapshots that may be the current one
 }
 
-func (h *history) begin(hs raft.HardState, log []raft.Entry) {
-	h.hardStates[1], h.logs[1] = hs, log
-}
-
-func (h *history) done() { h.hardStates[0], h.logs[0] = h.hardStates[1], h.logs[1] }
+func (h *history) begin(steps ...stored) { h.possible = append(h.possible, steps...) }
+func (h *history) done()                 { h.possible = h.possible[len(h.possible)-1:] }
 
 var tiny = store.Options{SegmentBytes: 5000, ChunkBytes: 3}
 
 func genesis() raft.Snapshot {
-	return raft.Snapshot{LastIncludedIndex: 1, Configuration: raft.Configuration{Members: []raft.Member{{ID: 1}}}}
+	return raft.Snapshot{State: []byte("genesis"), LastIncludedIndex: 1, Configuration: raft.Configuration{Members: []raft.Member{{ID: 1}}}}
 }
 
 func openOrCreate(d *disk) (*store.Store, store.Recovered, error) {
@@ -36,7 +38,7 @@ func openOrCreate(d *disk) (*store.Store, store.Recovered, error) {
 	if !errors.Is(err, store.ErrNew) {
 		return s, r, err
 	}
-	if err := store.Create(d, tiny, genesis(), []byte("genesis")); err != nil {
+	if err := store.Create(d, tiny, genesis()); err != nil {
 		return nil, store.Recovered{}, err
 	}
 	return store.Open(d, tiny)
@@ -50,13 +52,14 @@ func script(d *disk, h *history) error {
 		return err
 	}
 	write := func(term, from uint64, n int) error {
-		log := h.logs[0][: from-2 : from-2]
+		log := h.possible[0].log[: from-2 : from-2]
 		first := len(log)
 		for i := range n {
 			log = append(log, raft.Entry{Index: from + uint64(i), Term: term, Data: fmt.Append(nil, term)})
 		}
-		h.begin(raft.HardState{CurrentTerm: term, VotedFor: raft.MemberID(term%2 + 1)}, log)
-		if err := s.Append(h.hardStates[1], log[first:]); err != nil {
+		hs := raft.HardState{CurrentTerm: term, VotedFor: raft.MemberID(term%2 + 1)}
+		h.begin(stored{hs, log})
+		if err := s.Append(hs, log[first:]); err != nil {
 			return err
 		}
 		h.done()
@@ -64,9 +67,10 @@ func script(d *disk, h *history) error {
 	}
 	save := func(index, firstKept uint64) error {
 		snapshot := genesis()
-		snapshot.LastIncludedIndex, snapshot.LastIncludedTerm = index, h.logs[0][index-2].Term
+		snapshot.LastIncludedIndex, snapshot.LastIncludedTerm = index, h.possible[0].log[index-2].Term
 		h.states[index] = fmt.Sprint("state at ", index)
-		return s.BeginSave(snapshot, []byte(h.states[index]), firstKept)
+		snapshot.State = []byte(h.states[index])
+		return s.BeginSave(snapshot, firstKept)
 	}
 	for _, step := range []func() error{
 		func() error { return write(1, 2, 3) },
@@ -89,7 +93,28 @@ func script(d *disk, h *history) error {
 			return err
 		}
 	}
-	return write(5, 10, 1)
+	if err := write(5, 10, 1); err != nil {
+		return err
+	}
+	// The leader has compacted its log, and this one ends too early.
+	h.states[20] = "state at 20"
+	installed := raft.Snapshot{LastIncludedIndex: 20, LastIncludedTerm: 6, Configuration: genesis().Configuration, State: []byte(h.states[20])}
+	if err := save(9, 9); err != nil { // The installation abandons this save.
+		return err
+	}
+	hs := raft.HardState{CurrentTerm: 6}
+	h.begin(stored{hs, h.possible[0].log}, stored{hs, nil}) // The term comes first.
+	if err := s.Install(hs, installed); err != nil {
+		return err
+	}
+	h.done()
+	log := []raft.Entry{{Index: 21, Term: 6}}
+	h.begin(stored{hs, log})
+	if err := s.Append(hs, log); err != nil {
+		return err
+	}
+	h.done()
+	return nil
 }
 
 // crashBefore runs code and stops it before operation n. It reports whether the code
@@ -115,67 +140,69 @@ func crashBefore(d *disk, n int, code func() error) (crashed bool, err error) {
 
 func (h *history) check(r store.Recovered) error {
 	last := r.Snapshot.LastIncludedIndex
-	if want := h.states[last]; string(r.State) != want {
-		return fmt.Errorf("state at %d = %q, want %q", last, r.State, want)
+	if want := h.states[last]; string(r.Snapshot.State) != want {
+		return fmt.Errorf("state at %d = %q, want %q", last, r.Snapshot.State, want)
 	}
-	for i, log := range h.logs {
-		if int(last)-1 > len(log) || r.HardState != h.hardStates[i] {
-			continue
-		}
+	for _, p := range h.possible {
+		// The log that belongs to the snapshot, from the first recovered entry on.
 		first := last + 1
 		if len(r.Entries) > 0 {
 			first = r.Entries[0].Index
 		}
-		if cmp.Equal(log[first-2:], r.Entries, cmpopts.EquateEmpty()) {
+		want := slices.DeleteFunc(slices.Clone(p.log), func(e raft.Entry) bool { return e.Index < first })
+		if r.HardState == p.hardState && cmp.Equal(want, r.Entries, cmpopts.EquateEmpty()) {
 			return nil
 		}
 	}
-	return fmt.Errorf("recovered %+v and %v, want %+v", r.HardState, r.Entries, h)
+	return fmt.Errorf("recovered a snapshot at %d, %+v and %v, want one of %+v", last, r.HardState, r.Entries, h.possible)
 }
 
 // A crash before every operation of the script, and another one before every operation
 // of the recovery from it, must leave the last completed step or the one in progress.
 func TestStoreSurvivesACrashAtEveryOperation(t *testing.T) {
-	cases := 0
 	for _, powerLoss := range []bool{false, true} {
 		for seed := range uint64(6) {
-			for first := 0; ; first++ {
-				finished := false
-				for second := 0; ; second++ {
-					d, h := newTestDisk(), &history{states: map[uint64]string{1: "genesis"}}
-					fail := func(k uint64) {
-						if powerLoss {
-							d.losePower(random(seed, uint64(first), uint64(second), k))
+			t.Run(fmt.Sprintf("powerLoss=%t/seed=%d", powerLoss, seed), func(t *testing.T) {
+				t.Parallel()
+				cases := 0
+				for first, more := 0, true; more; first++ {
+					for second, again := 0, true; again; second++ {
+						var err error
+						more, again, err = crashTwice(first, second, seed, powerLoss)
+						if err != nil {
+							t.Fatalf("crashes before operations %d and %d: %v", first, second, err)
 						}
-					}
-					crashed, err := crashBefore(d, first, func() error { return script(d, h) })
-					if err != nil {
-						t.Fatalf("seed %d, crash %d: %v", seed, first, err)
-					}
-					fail(0)
-					again, err := crashBefore(d, second, func() error { _, _, err := openOrCreate(d); return err })
-					if err != nil {
-						t.Fatalf("power loss %t, seed %d, crash %d: %v", powerLoss, seed, first, err)
-					}
-					fail(1)
-					_, r, err := openOrCreate(d)
-					if err == nil {
-						err = h.check(r)
-					}
-					if err != nil {
-						t.Fatalf("power loss %t, seed %d, crashes %d and %d: %v", powerLoss, seed, first, second, err)
-					}
-					cases++
-					finished = !crashed
-					if !again {
-						break
+						cases++
 					}
 				}
-				if finished {
-					break
-				}
-			}
+				t.Logf("%d combinations of crashes", cases)
+			})
 		}
 	}
-	t.Logf("%d combinations of crashes", cases)
+}
+
+// crashTwice stops the script before one operation and the recovery before another. It
+// reports whether each got that far.
+func crashTwice(first, second int, seed uint64, powerLoss bool) (inScript, inRecovery bool, err error) {
+	d := newTestDisk()
+	h := &history{possible: []stored{{}}, states: map[uint64]string{1: "genesis"}}
+	stop := func(k uint64) {
+		if powerLoss {
+			d.losePower(random(seed, uint64(first), uint64(second), k))
+		}
+	}
+	if inScript, err = crashBefore(d, first, func() error { return script(d, h) }); err != nil {
+		return false, false, fmt.Errorf("script: %w", err)
+	}
+	stop(0)
+	open := func() error { _, _, err := openOrCreate(d); return err }
+	if inRecovery, err = crashBefore(d, second, open); err != nil {
+		return false, false, fmt.Errorf("first recovery: %w", err)
+	}
+	stop(1)
+	_, r, err := openOrCreate(d)
+	if err != nil {
+		return false, false, fmt.Errorf("second recovery: %w", err)
+	}
+	return inScript, inRecovery, h.check(r)
 }

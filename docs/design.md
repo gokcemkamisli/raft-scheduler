@@ -199,13 +199,18 @@ pass.
 | Stage | Effect | Why here |
 |-------|--------|----------|
 | 1 | Send `AppendEntries` as leader | The leader's term is already durable (section 5.1). Followers may write in parallel with the leader (thesis §10.2.1). |
-| 2 | If the term, vote or log changed: write one batch, sync it, report `Persisted` to the core. Then, if the input was a snapshot chunk: store it, or install the complete snapshot. | One sync covers all inputs of the turn. This is group commit. A chunk from a new leader also brings a new term, which must be durable before the reply. |
+| 2 | If the term, vote or log changed: write one batch, sync it, report `Persisted` to the core. A complete snapshot from the leader is installed first; entries that follow it come after. | One sync covers all inputs of the turn. This is group commit. |
 | 3 | Send every other message | These messages promise something about durable state. |
 | 4 | Apply committed entries, answer waiting requests | |
 
-A snapshot chunk is processed in a turn of its own. Otherwise an `AppendEntries`
-that arrives right behind the last chunk could be written and acknowledged first,
-and the installation would then discard its entries.
+The core replaces its log at once when the last part of a snapshot arrives. So an
+`AppendEntries` right behind it, in the same turn, already continues the snapshot, and the
+effects come out in one consistent `Output`.
+
+*Rejected: a turn of its own for every part, with the parts written to a file as they
+arrive.* The follower needs the whole state in memory anyway to restore it. Keeping the
+parts there removes a file, its recovery and the ordering rule. The price is that a restart
+begins the transfer again.
 
 A message is complete when the core creates it: receiver, term and decision never
 change while it waits for stage 3. A granted vote for term T that left with the
@@ -269,8 +274,8 @@ to one when it installs its first snapshot.
 | `AppendEntries` | `prevLogIndex`, `prevLogTerm`, `entries[]`, `leaderCommit`, `round` |
 | `AppendEntriesReply` | `success`, `matchIndex`, `prevLogIndex`, `conflictIndex`, `conflictTerm`, `round` |
 | `StaleTerm` | none. Refuses an `AppendEntries` or `InstallSnapshot` of an older term. |
-| `InstallSnapshot` | `lastIncludedIndex`, `lastIncludedTerm`, `configuration` at that index, `stateLength`, `stateChecksum`, `offset`, `data`, `done`, `round` |
-| `InstallSnapshotReply` | `lastIncludedIndex`, `nextOffset`, `round` |
+| `InstallSnapshot` | `lastIncludedIndex`, `lastIncludedTerm`, `configuration` at that index, `offset`, `data`, `done`, `round` |
+| `InstallSnapshotReply` | `lastIncludedIndex`, `nextOffset`, `round`. After the last part the follower answers with a successful `AppendEntriesReply` at `lastIncludedIndex` instead. |
 | `TimeoutNow` | none |
 
 **Conflicts.** A follower skips entries it already has with the same index and
@@ -316,7 +321,7 @@ something the leader already knows.
 | `RequestVoteReply`, granted | `currentTerm`, `votedFor` | Two leaders in one term. |
 | `AppendEntries` | `currentTerm`, `votedFor`. Not the entries. | - |
 | `AppendEntriesReply`, success | all entries up to `matchIndex` | A committed entry is lost. |
-| `InstallSnapshotReply`, final | the installed snapshot | A committed entry is lost. |
+| `AppendEntriesReply` after a snapshot | the installed snapshot | A committed entry is lost. |
 | any reply that carries a newer term | `currentTerm` | Harmless as far as we know. The same stage covers it, so no exception is made. |
 
 A reply may leave after a later input in the same turn has replaced the state it
@@ -605,7 +610,7 @@ hold the encoded state in chunks. The last one is the **trailer**:
 
 The state contains sessions with their stored results, workflows, tasks, leases
 with their tokens, ready queues and limits. A file without a valid trailer is not
-a snapshot. Chunk offsets in `InstallSnapshot` refer to the state only. The receiver
+a snapshot. Offsets in `InstallSnapshot` refer to the state only. The receiver
 writes its own trailer: the member part is its own, the Raft part comes from the
 message, never from local knowledge. A member that kept its old
 configuration would later count votes in a cluster that no longer exists.
@@ -625,30 +630,33 @@ the trailer: rename over `snapshot`, sync the directory, and only then delete ol
 segments. An installation abandons a save in progress.
 
 **Installing.** A snapshot whose `lastIncludedIndex` is **not above `commitIndex`**
-is ignored and answered as already installed. This is checked for every chunk,
+is ignored and answered as already installed. This is checked for every part,
 because `commitIndex` may pass the snapshot during the transfer. Without this rule a
 delayed duplicate destroys data: a member that installed snapshot 50, then
 acknowledged entries up to 200 and compacted up to 140, no longer has entry 50 to
 compare with, would take the duplicate for news, and would return to index 50.
 
-Otherwise chunks go to `incoming.tmp`, each synced, and the reply names the next
-offset. A chunk at any other offset is not written; the reply repeats the expected
-offset. A snapshot with another last index, term or checksum starts the file again. On the
-last chunk, after comparing the checksum:
+If the log has an entry with the snapshot's last index and term, the snapshot adds
+nothing either. `commitIndex` moves up to it and the reply is the same. The entry cannot
+be hidden by compaction, because compaction stays below `commitIndex`.
 
-1. If the log has an entry with the snapshot's last index and term, the snapshot
-   adds nothing. Advance `commitIndex` to its last index and reply. The entry cannot be hidden by
-   compaction, because compaction stays below `commitIndex`.
-2. Otherwise start a new segment whose first batch has the current term and vote
-   and no entries. Sync file and directory.
-3. Write the trailer with `logStart` pointing to that segment, sync, rename over
-   `snapshot`, sync the directory. **This rename is the switch.** Before it,
-   recovery sees the old state plus an empty batch. After it, recovery sees the
-   new state and an empty log.
-4. Restore the state machine and delete old segments. The reply leaves in stage 3.
+Otherwise the parts are collected in memory. A part at any other offset than the expected
+one is dropped, and the reply repeats the expected offset. A part of another snapshot
+starts the collection again. Equal index and term mean an equal state, so a new leader
+may continue where the old one stopped. The leader sends one part at a time and keeps to
+the snapshot it began with, even if it has a newer one by now. After the last part:
 
-In step 3 the whole old log may go: if it had contained committed entries beyond
-the snapshot, it would have matched in step 1.
+1. Start a new segment whose first batch has the current term and vote and no entries.
+   Sync file and directory.
+2. Write the snapshot to `incoming.tmp`, with `logStart` pointing to that segment, sync,
+   rename over `snapshot`, sync the directory. **This rename is the switch.** Before it,
+   recovery sees the old state plus an empty batch. After it, recovery sees the new state
+   and an empty log.
+3. Delete old segments. The reply leaves in stage 3, the state machine is restored in
+   stage 4.
+
+The whole old log may go: if it had contained committed entries beyond the snapshot, it
+would have had the entry at its end, too.
 
 **New directory.** Write the first segment with an empty batch, then `snapshot`.
 A directory without `snapshot` is initialized again only if it holds nothing, or
@@ -983,7 +991,7 @@ Situations are named predicates over the trace. A run counts the ones it reaches
 |------|-----------|
 | Raft | votes in two terms granted in one turn; leader crashes between send and sync; crash with a batch written in part; between sync and reply; an entry of an old term reaches a majority before a newer one is committed (Figure 8); two leaders in different terms at once; a deposed leader with a pending read; a vote split |
 | Disk | power loss at each kind of write, sync, rename, unlink; torn last batch; failed directory sync during an installation, then restart, then power loss; failed sync, then restart, then power loss |
-| Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered chunks; **a complete older snapshot delivered after the member compacted past it**; an old `AppendEntries` for a compacted prefix; first chunk from a leader of a new term, then a crash; save with an empty log while a vote is granted |
+| Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered parts; **a complete older snapshot delivered after the member compacted past it**; an old `AppendEntries` for a compacted prefix; first chunk from a leader of a new term, then a crash; save with an empty log while a vote is granted |
 | Membership | leader lost with an uncommitted configuration; configuration entry truncated; leader removes itself; member restarts with its own uncommitted removal as newest entry; transfer interrupted, and its `TimeoutNow` delivered late |
 | Scheduler | expiry and renewal in flight together, in both orders; completion after reassignment; retry after failover; retry after snapshot restore; cancellation racing a completion; timer proposal from a deposed leader; abandoned command arriving after an empty claim with a higher `seq`; cluster idle for longer than the session timeout, then a new workflow; claim answered `PollAgain` by a deposed leader; claim retried after its answer was lost; claim waiting longer than several lease durations while other slots renew; submission refused for space with a second copy in the log |
 
@@ -1106,15 +1114,15 @@ before.
 | Vote sent before it is durable | send check | 1 |
 | Old-term entry committed by counting (Figure 8) | a new leader has every committed entry | 1 |
 | Success sent before entries are durable | send check | 1 |
-| Late refusal of an old term taken for a log conflict | no panic | 1 |
+| Late refusal of an old term taken for a log conflict | no panic. Only until milestone 2: since then it costs a needless snapshot and breaks nothing, so a unit test guards it | 1 |
 | Read confirmed by an older round | linearizability | 2 |
 | Late duplicate with an older `seq` is executed | linearizability | 2 |
 | Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
 | Session table missing from the snapshot | state equality; linearizability | 2 |
 | Failed sync tried again | send check | 2 |
 | Damaged last batch taken for a torn write | a member recovers everything it has synced | 2 |
-| Older snapshot installed over newer state | durable state covers acknowledged entries | 2 |
-| Log deleted before the snapshot is durable | recovery fails; committed entry lost | 2 |
+| Older snapshot installed over newer state | `commitIndex` never decreases | 2 |
+| Log deleted before the snapshot is durable | a member stops only after a disk fault | 2 |
 | Configuration change before a commit in the term | one leader per term; same entry applied | 3 |
 | Installed snapshot keeps the receiver's old configuration | one leader per term | 3 |
 | Removed member may not campaign after a restart | the healing phase elects a leader | 3 |

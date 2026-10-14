@@ -21,7 +21,6 @@ import (
 const (
 	tickInterval   = 10 * time.Millisecond
 	clientInterval = 30 * time.Millisecond
-	chunkBytes     = 1000 // of a snapshot
 	// syncTime keeps a member busy after a turn, so that inputs pile up.
 	syncTime = 2 * time.Millisecond
 )
@@ -80,10 +79,11 @@ type node struct {
 	turnQueued bool
 	busyUntil  time.Duration
 	suspended  time.Duration // how long its clock has stood still
-	diskFails  bool          // the next disk operation returns an error
-	diskFailed bool          // one has, since the last power loss
-	damaged    bool          // something it had synced has changed
-	removed    bool          // it has stopped for good
+	lastOp     diskOp
+	diskFails  bool // the next disk operation returns an error
+	diskFailed bool // one has, since the last power loss
+	damaged    bool // something it had synced has changed
+	removed    bool // it has stopped for good
 
 	// What the current turn has done so far.
 	sentAppends, savedEntries bool
@@ -138,10 +138,10 @@ func Run(p Plan, trace io.Writer) Result {
 func (w *world) start(n *node) {
 	n.life++
 	w.guard(n, func() {
-		o := store.Options{SegmentBytes: w.plan.SegmentBytes, ChunkBytes: chunkBytes}
+		o := store.Options{SegmentBytes: w.plan.SegmentBytes, ChunkBytes: w.plan.ChunkBytes}
 		log, recovered, err := store.Open(n.disk, o)
 		if errors.Is(err, store.ErrNew) {
-			if err = store.Create(n.disk, o, w.genesis(), nil); err == nil {
+			if err = store.Create(n.disk, o, w.genesis()); err == nil {
 				log, recovered, err = store.Open(n.disk, o)
 			}
 		}
@@ -153,11 +153,14 @@ func (w *world) start(n *node) {
 			w.cover(TornBatch)
 		}
 		n.raft = raft.New(raft.Options{
-			ID: n.id, Timing: timing, MaxAppendBytes: w.plan.MaxAppendBytes,
+			ID: n.id, Timing: timing, MaxAppendBytes: w.plan.MaxAppendBytes, ChunkBytes: w.plan.ChunkBytes,
 			Rand: random(w.plan.Seed, 1, uint64(n.id), n.life),
 		}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, w.clock(n))
 		n.machine = &register{}
-		n.replica = replica.New(n.raft, log, transport{w, n}, machine{w, n})
+		if recovered.Snapshot.State != nil {
+			machine{w, n}.Restore(recovered.Snapshot.State)
+		}
+		n.replica = replica.New(replica.Options{CompactBytes: w.plan.CompactBytes, KeepEntries: w.plan.KeepEntries}, n.raft, log, transport{w, n}, machine{w, n})
 		n.up = true
 		n.last, n.committed = n.raft.Status(), n.raft.Status().CommitIndex
 		w.oracle.recovered(n)
@@ -358,6 +361,18 @@ func (w *world) beforeDisk(n *node, op diskOp, name string) error {
 	case !n.up && op == opSyncDir:
 		w.reach(n, CopyNotDurable)
 	case !n.up:
+	case op == opSync && name == "snapshot.tmp":
+		w.reach(n, SaveNotSynced)
+	case op == opRename && name == "snapshot.tmp":
+		w.reach(n, SaveNotRenamed)
+	case op == opSync && name == "incoming.tmp":
+		w.reach(n, InstallNotSynced)
+	case op == opRename && name == "incoming.tmp":
+		w.reach(n, InstallNotRenamed)
+	case op == opSyncDir && n.lastOp == opRename:
+		w.reach(n, SnapshotNotDurable)
+	case op == opRemove:
+		w.reach(n, SegmentNotRemoved)
 	case op == opSyncDir:
 		w.reach(n, SegmentNotDurable)
 	case op == opWrite && n.sentAppends:
@@ -367,6 +382,7 @@ func (w *world) beforeDisk(n *node, op diskOp, name string) error {
 	case op == opSync:
 		w.reach(n, WrittenNotSynced)
 	}
+	n.lastOp = op
 	n.busyUntil = max(n.busyUntil, w.now+syncTime)
 	if n.diskFails {
 		n.diskFails, n.diskFailed = false, true
@@ -409,7 +425,7 @@ func (t transport) Send(m raft.Message) {
 		if !b.VoteGranted && n.raft.Status().Leader != 0 {
 			w.cover(PreVoteRefused)
 		}
-	case raft.PreVote, raft.RequestVote, raft.StaleTerm:
+	case raft.PreVote, raft.RequestVote, raft.InstallSnapshot, raft.InstallSnapshotReply, raft.StaleTerm:
 	}
 	w.oracle.sending(n, m)
 	w.record("send", n, m)
@@ -448,6 +464,9 @@ func (w *world) deliver(m raft.Message, delay time.Duration) {
 			before := to.raft.Status()
 			if m.Term < before.CurrentTerm {
 				w.cover(OldTermMessage)
+			}
+			if b, ok := m.Body.(raft.InstallSnapshot); ok && b.LastIncludedIndex <= before.BaseIndex {
+				w.cover(OldSnapshot)
 			}
 			to.replica.Receive(w.clock(to), m)
 		})
@@ -492,8 +511,11 @@ func (w *world) runClient(c *client) {
 
 // register is a state machine that stores the last command. Its digest covers all.
 type register struct {
-	digest uint64
-	last   []byte
+	Digest uint64
+	Index  uint64 // of the last command
+	Last   []byte
+	// Padding makes a snapshot longer than a small chunk.
+	Padding []byte
 }
 
 type machine struct {
@@ -503,11 +525,33 @@ type machine struct {
 
 func (m machine) Apply(index uint64, command []byte) []byte {
 	r := m.n.machine
-	result := r.last
-	r.last = command
-	r.digest = hash(r.digest, command)
-	m.w.oracle.applied(m.n, index, r.digest)
+	result := r.Last
+	r.Last, r.Index = command, index
+	r.Digest = hash(r.Digest, command)
+	m.w.oracle.applied(m.n, index, r.Digest)
 	return result
+}
+
+func (m machine) Snapshot() []byte {
+	r := *m.n.machine
+	r.Padding = make([]byte, 3000)
+	state, err := json.Marshal(r)
+	if err != nil {
+		panic(err)
+	}
+	return state
+}
+
+func (m machine) Restore(state []byte) {
+	r := m.n.machine
+	*r = register{}
+	if err := json.Unmarshal(state, r); err != nil {
+		m.w.oracle.fail(checkSameState, "member %d restores an unreadable state: %v", m.n.id, err)
+		return
+	}
+	if r.Index > 0 {
+		m.w.oracle.restored(m.n, r.Index, r.Digest)
+	}
 }
 
 // record writes one line of the trace.

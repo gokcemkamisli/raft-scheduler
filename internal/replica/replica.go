@@ -29,16 +29,33 @@ type Transport interface {
 // commands applied before.
 type StateMachine interface {
 	Apply(index uint64, command []byte) (result []byte)
+	// Snapshot returns the encoded state. Equal states have equal encodings.
+	Snapshot() []byte
+	Restore(state []byte)
+}
+
+// Options say when the log is compacted. They affect cost, never correctness.
+type Options struct {
+	// CompactBytes is the size of the applied entries after which a snapshot is taken.
+	CompactBytes int
+	// KeepEntries is the number of entries kept before the end of a snapshot, for
+	// followers that are only a little behind.
+	KeepEntries uint64
 }
 
 // Replica is one member. Its methods must be called from one goroutine: Receive and
 // Propose for every input that is waiting, then EndTurn.
 type Replica struct {
+	Options
 	raft      *raft.Raft
 	store     *store.Store
 	transport Transport
 	machine   StateMachine
 	waiting   []proposal // in log order, all of the same term
+
+	appliedBytes int           // since the last snapshot was begun
+	saving       raft.Snapshot // the one that the store is saving
+	savingBase   uint64
 }
 
 type proposal struct {
@@ -46,10 +63,13 @@ type proposal struct {
 	done        func(result []byte, err error)
 }
 
-// New returns a replica. The raft member must have been created from the state that
-// was recovered with s.
-func New(r *raft.Raft, s *store.Store, t Transport, m StateMachine) *Replica {
-	return &Replica{raft: r, store: s, transport: t, machine: m}
+// entryOverhead makes entries without data count too.
+const entryOverhead = 32
+
+// New returns a replica. The raft member and the state machine must have been created
+// from the state that was recovered with s.
+func New(o Options, r *raft.Raft, s *store.Store, t Transport, m StateMachine) *Replica {
+	return &Replica{Options: o, raft: r, store: s, transport: t, machine: m}
 }
 
 // Receive processes a message from another member.
@@ -83,6 +103,25 @@ func (r *Replica) EndTurn(now time.Duration) error {
 		}
 	}
 	r.failDeposed()
+	return r.compact()
+}
+
+// compact does one bounded piece of the work on a snapshot, so that a turn stays short.
+func (r *Replica) compact() error {
+	switch {
+	case r.store.Saving():
+		if err := r.store.ContinueSave(); err != nil {
+			return err
+		}
+		if !r.store.Saving() {
+			r.raft.Compact(r.saving, r.savingBase)
+		}
+	case r.appliedBytes >= r.CompactBytes:
+		r.appliedBytes = 0
+		r.saving, r.savingBase = r.raft.NextSnapshot(r.KeepEntries)
+		r.saving.State = r.machine.Snapshot()
+		return r.store.BeginSave(r.saving, r.savingBase)
+	}
 	return nil
 }
 
@@ -92,13 +131,24 @@ func (r *Replica) handle(out raft.Output) error {
 		r.transport.Send(m)
 	}
 	if out.MustPersist {
-		if err := r.store.Append(out.HardState, out.Entries); err != nil {
-			return err
+		if out.Snapshot != nil {
+			if err := r.store.Install(out.HardState, *out.Snapshot); err != nil {
+				return err
+			}
+		}
+		if out.Snapshot == nil || len(out.Entries) > 0 {
+			if err := r.store.Append(out.HardState, out.Entries); err != nil {
+				return err
+			}
 		}
 		r.raft.Persisted()
 	}
 	for _, m := range out.Messages {
 		r.transport.Send(m)
+	}
+	if out.Snapshot != nil {
+		r.machine.Restore(out.Snapshot.State)
+		r.appliedBytes = 0
 	}
 	for _, e := range out.Committed {
 		r.apply(e)
@@ -107,6 +157,7 @@ func (r *Replica) handle(out raft.Output) error {
 }
 
 func (r *Replica) apply(e raft.Entry) {
+	r.appliedBytes += len(e.Data) + entryOverhead
 	var result []byte
 	if e.Kind == raft.EntryCommand {
 		result = r.machine.Apply(e.Index, e.Data)

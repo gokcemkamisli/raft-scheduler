@@ -20,8 +20,9 @@ func entry(index, term uint64, data string) raft.Entry {
 // small makes every batch start a segment and cuts snapshots into tiny chunks.
 var small = Options{SegmentBytes: 1, ChunkBytes: 3}
 
-func snapshotAt(index, term uint64) raft.Snapshot {
+func snapshotAt(index, term uint64, state string) raft.Snapshot {
 	return raft.Snapshot{
+		State:             []byte(state),
 		LastIncludedIndex: index, LastIncludedTerm: term,
 		Configuration: raft.Configuration{Members: []raft.Member{{ID: 1}, {ID: 2, Address: "b:1", Learner: true}}},
 	}
@@ -30,7 +31,7 @@ func snapshotAt(index, term uint64) raft.Snapshot {
 func mustCreate(t *testing.T, o Options) Dir {
 	t.Helper()
 	dir := Dir(t.TempDir())
-	if err := Create(dir, o, snapshotAt(1, 0), []byte("genesis")); err != nil {
+	if err := Create(dir, o, snapshotAt(1, 0, "genesis")); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -52,9 +53,9 @@ func mustAppend(t *testing.T, s *Store, hs raft.HardState, entries ...raft.Entry
 	}
 }
 
-func mustSave(t *testing.T, s *Store, snapshot raft.Snapshot, state string, firstKept uint64) {
+func mustSave(t *testing.T, s *Store, snapshot raft.Snapshot, firstKept uint64) {
 	t.Helper()
-	if err := s.BeginSave(snapshot, []byte(state), firstKept); err != nil {
+	if err := s.BeginSave(snapshot, firstKept); err != nil {
 		t.Fatal(err)
 	}
 	for s.Saving() {
@@ -74,7 +75,7 @@ func TestOpenRecoversWhatWasAppended(t *testing.T) {
 		mustAppend(t, s, raft.HardState{CurrentTerm: 2, VotedFor: 3}, entry(4, 2, "b"))
 
 		want := Recovered{
-			Snapshot: snapshotAt(1, 0), State: []byte("genesis"),
+			Snapshot:  snapshotAt(1, 0, "genesis"),
 			Entries:   []raft.Entry{entry(2, 1, "a"), entry(3, 1, large), entry(4, 2, "b")},
 			HardState: raft.HardState{CurrentTerm: 2, VotedFor: 3},
 			Batches:   4,
@@ -101,11 +102,11 @@ func TestSaveRemovesOnlyWhatIsNotNeeded(t *testing.T) {
 	mustAppend(t, s, hs, entry(4, 1, "c"))                                       // batch 3
 	mustAppend(t, s, hs, entry(5, 1, "d"))                                       // batch 4
 	s, _ = mustOpen(t, dir, small)                                               // It must learn again what each segment holds.
-	mustSave(t, s, snapshotAt(5, 1), "state at 5", 4)
+	mustSave(t, s, snapshotAt(5, 1, "state at 5"), 4)
 	mustAppend(t, s, raft.HardState{CurrentTerm: 7}) // batch 5
 
 	want := Recovered{
-		Snapshot: snapshotAt(5, 1), State: []byte("state at 5"),
+		Snapshot:  snapshotAt(5, 1, "state at 5"),
 		Entries:   []raft.Entry{entry(4, 1, "c"), entry(5, 1, "d")},
 		HardState: raft.HardState{CurrentTerm: 7},
 		Batches:   5,
@@ -135,7 +136,7 @@ func TestSaveKeepsTheVote(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ = mustOpen(t, dir, small)
-	mustSave(t, s, snapshotAt(1, 0), "", 2)
+	mustSave(t, s, snapshotAt(1, 0, "x"), 2)
 	if _, got := mustOpen(t, dir, small); got.HardState != vote {
 		t.Errorf("hard state = %+v, want %+v", got.HardState, vote)
 	}
@@ -205,11 +206,11 @@ func TestLostSnapshotIsNotANewDirectory(t *testing.T) {
 }
 
 func TestSnapshotMustFitTheLog(t *testing.T) {
-	for _, snapshot := range []raft.Snapshot{snapshotAt(3, 8), snapshotAt(9, 1)} {
+	for _, snapshot := range []raft.Snapshot{snapshotAt(3, 8, ""), snapshotAt(9, 1, "")} {
 		dir := mustCreate(t, small)
 		s, _ := mustOpen(t, dir, small)
 		mustAppend(t, s, raft.HardState{CurrentTerm: 1}, entry(2, 1, "a"), entry(3, 1, "b"), entry(4, 1, "c"))
-		mustSave(t, s, snapshot, "", 2)
+		mustSave(t, s, snapshot, 2)
 		if _, _, err := Open(dir, small); !errors.Is(err, ErrDamaged) {
 			t.Errorf("Open with a snapshot at %d of term %d = %v, want ErrDamaged", snapshot.LastIncludedIndex, snapshot.LastIncludedTerm, err)
 		}
@@ -217,14 +218,14 @@ func TestSnapshotMustFitTheLog(t *testing.T) {
 }
 
 func FuzzDecodeTrailer(f *testing.F) {
-	f.Add(trailer{3, snapshotAt(9, 2)}.encode())
+	f.Add(encodeTrailer(3, snapshotAt(9, 2, "")))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		first, err := decodeTrailer(b)
+		logStart, first, err := decodeTrailer(b)
 		if err != nil {
 			return
 		}
-		second, err := decodeTrailer(first.encode())
-		if diff := cmp.Diff(first, second, cmp.AllowUnexported(trailer{}), cmpopts.EquateEmpty()); err != nil || diff != "" {
+		logStart2, second, err := decodeTrailer(encodeTrailer(logStart, first))
+		if diff := cmp.Diff(first, second, cmpopts.EquateEmpty()); err != nil || logStart2 != logStart || diff != "" {
 			t.Errorf("round trip changed the trailer: %v\n%s", err, diff)
 		}
 	})

@@ -102,6 +102,9 @@ func decodeBatch(rest []byte, number uint64) (payload []byte, count int, err err
 		if state != sectorValid || no > 0 && n != count {
 			return nil, 0, checkTorn(rest, number)
 		}
+		if no == 0 {
+			data = make([]byte, 0, min(n*dataSize, len(rest)))
+		}
 		data = append(data, sector[headerSize:]...)
 		if count = n; no == count-1 {
 			length := binary.LittleEndian.Uint32(data)

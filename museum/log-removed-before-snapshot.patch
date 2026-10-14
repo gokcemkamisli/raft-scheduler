@@ -1,0 +1,21 @@
+Old segments are removed before the new snapshot is in place. A crash in between leaves
+the old snapshot without the log behind it.
+
+Profile: crash
+Runs: 100
+Caught by: a member stops only after a disk fault
+
+diff --git a/internal/store/store.go b/internal/store/store.go
+index 80ac300..93869dd 100644
+--- a/internal/store/store.go
++++ b/internal/store/store.go
+@@ -365,6 +365,9 @@ func (s *Store) continueSave() error {
+ 		return v.w.addChunk(chunk)
+ 	}
+ 	s.saving = nil
++	if err := s.removeBefore(v.logStart); err != nil {
++		return err
++	}
+ 	if err := v.w.publish(v.logStart, v.snapshot); err != nil {
+ 		return err
+ 	}

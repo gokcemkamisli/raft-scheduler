@@ -44,7 +44,7 @@ func (r *recorder) Send(m raft.Message) {
 		}
 	case raft.RequestVoteReply:
 		r.note("send vote")
-	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.StaleTerm:
+	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.InstallSnapshot, raft.InstallSnapshotReply, raft.StaleTerm:
 	}
 }
 
@@ -52,6 +52,9 @@ func (r *recorder) Apply(_ uint64, command []byte) []byte {
 	r.note("apply " + string(command))
 	return []byte("result of " + string(command))
 }
+
+func (r *recorder) Snapshot() []byte { return []byte("state") }
+func (r *recorder) Restore(b []byte) { r.note("restore " + string(b)) }
 
 func newReplica(t *testing.T) (*Replica, *recorder) {
 	t.Helper()
@@ -61,7 +64,7 @@ func newReplica(t *testing.T) (*Replica, *recorder) {
 		Configuration:     raft.Configuration{Members: []raft.Member{{ID: 1}, {ID: 2}, {ID: 3}}},
 	}
 	options := store.Options{SegmentBytes: 1 << 20, ChunkBytes: 1 << 20}
-	if err := store.Create(rec, options, snapshot, nil); err != nil {
+	if err := store.Create(rec, options, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	log, _, err := store.Open(rec, options)
@@ -70,10 +73,10 @@ func newReplica(t *testing.T) (*Replica, *recorder) {
 	}
 	core := raft.New(raft.Options{
 		ID: 1, Timing: raft.Timing{ElectionTimeout: time.Second, HeartbeatInterval: time.Second / 10},
-		MaxAppendBytes: 1 << 20, Rand: rand.New(rand.NewPCG(1, 1)),
+		MaxAppendBytes: 1 << 20, ChunkBytes: 1 << 20, Rand: rand.New(rand.NewPCG(1, 1)),
 	}, raft.State{Snapshot: snapshot}, 0)
 	rec.events = nil
-	return New(core, log, rec, rec), rec
+	return New(Options{CompactBytes: 1 << 30}, core, log, rec, rec), rec
 }
 
 func endTurn(t *testing.T, r *Replica, now time.Duration) {
