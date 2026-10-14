@@ -1,13 +1,44 @@
 # Design
 
-Status: draft for review. Nothing described here is implemented yet. "Will" and
-"must" mark intentions; a claim becomes a fact only when `PLAN.md` records the
-command that showed it. `PLAN.md` also lists the milestones this document refers
-to by number.
+Status: approved. "Will" and "must" mark intentions; a claim becomes a fact only
+when `PLAN.md` records the command that showed it. `PLAN.md` also lists the
+milestones this document refers to by number, and what is implemented so far.
 
 Paper references (§) are to the extended Raft paper, "In Search of an
 Understandable Consensus Algorithm". "Thesis" is Ongaro's dissertation,
 "Consensus: Bridging Theory and Practice".
+
+## Overview
+
+**The main idea.** Raft and the scheduler are pure state machines. They take an input
+and return what has to be done: write this, send that, apply this entry. One small
+piece of code, the replica, does it in one fixed order. Clock, network and disk sit
+below the replica and can be replaced. So a whole cluster runs in one goroutine from
+one seed, on the code that ships, and can be crashed between any two effects.
+
+**One command, from client to result.** A worker reports that its task is done:
+
+1. The worker library sends `CompleteTask(task, token)` with its session and `seq` to
+   the leader.
+2. The leader appends it to its log and sends it to the followers, while it writes
+   and syncs its own copy.
+3. Each follower writes, syncs, and only then answers.
+4. Once a majority has it on disk, the entry is committed. Every member applies it.
+5. The session check drops it if it is a duplicate. The scheduler compares the token
+   with the active lease and records the result, or answers `StaleLease`.
+6. The leader answers the worker. If the leader died before that, the worker sends the
+   same `seq` to the next leader and gets the stored result.
+
+**Where to read what.**
+
+| Question | Section |
+|----------|---------|
+| What is promised, and against which faults? | 1, 2 |
+| In which order do effects run, and why? | 3.1, 4.3, 5.1 |
+| Elections, reads, membership | 4 |
+| Torn writes, damage, failed syncs, snapshots | 6 |
+| Leases, timers, retries, fencing | 7 |
+| How is it tested? | 8, 9, 10 |
 
 ## 1. What this is
 
