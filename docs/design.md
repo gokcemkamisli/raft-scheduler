@@ -979,7 +979,7 @@ Situations are named predicates over the trace. A run counts the ones it reaches
 
 | Area | Situation |
 |------|-----------|
-| Raft | votes in two terms granted in one turn; leader crashes between send and sync; between sync and reply; an entry of an old term reaches a majority before a newer one is committed (Figure 8); two leaders in different terms at once; a deposed leader with a pending read; a vote split |
+| Raft | votes in two terms granted in one turn; leader crashes between send and sync; crash with a batch written in part; between sync and reply; an entry of an old term reaches a majority before a newer one is committed (Figure 8); two leaders in different terms at once; a deposed leader with a pending read; a vote split |
 | Disk | power loss at each kind of write, sync, rename, unlink; torn last batch; failed directory sync during an installation, then restart, then power loss; failed sync, then restart, then power loss |
 | Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered chunks; **a complete older snapshot delivered after the member compacted past it**; an old `AppendEntries` for a compacted prefix; first chunk from a leader of a new term, then a crash; save with an empty log while a vote is granted |
 | Membership | leader lost with an uncommitted configuration; configuration entry truncated; leader removes itself; member restarts with its own uncommitted removal as newest entry; transfer interrupted, and its `TimeoutNow` delivered late |
