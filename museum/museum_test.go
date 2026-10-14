@@ -36,11 +36,7 @@ func TestSimulatorCatchesEveryBug(t *testing.T) {
 			check := field("Caught by")
 
 			dir := t.TempDir()
-			for _, part := range []string{"go.mod", "go.sum", "internal", "cmd"} {
-				if out, err := run(t, "", "cp", "-R", filepath.Join("..", part), dir); err != nil {
-					t.Fatalf("copying %s: %v\n%s", part, err, out)
-				}
-			}
+			copyRepository(t, dir)
 			abs, err := filepath.Abs(name)
 			if err != nil {
 				t.Fatal(err)
@@ -60,6 +56,26 @@ func TestSimulatorCatchesEveryBug(t *testing.T) {
 				t.Errorf("the shrunk plan ended with %v, want the same violation:\n%s", err, out)
 			}
 		})
+	}
+}
+
+// copyRepository copies what the simulator is built from. The test reads the files
+// itself, not through a command, so that go test does not reuse an old result.
+func copyRepository(t *testing.T, dir string) {
+	t.Helper()
+	for _, part := range []string{"internal", "cmd"} {
+		if err := os.CopyFS(filepath.Join(dir, part), os.DirFS(filepath.Join("..", part))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		content, err := os.ReadFile(filepath.Join("..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
