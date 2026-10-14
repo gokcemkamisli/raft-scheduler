@@ -873,8 +873,8 @@ avoid one `OpenSession` per idle hour.
 
 ### 7.4 Retried requests
 
-Every client command except `OpenSession` carries `(session, seq)` (thesis §6.3). A
-session has **one command outstanding at a time** and stores only the last `seq` and
+Every client command carries `(session, seq)` (thesis §6.3). `OpenSession` has neither,
+and `CloseSession` needs no `seq`, because closing twice changes nothing. A session has **one command outstanding at a time** and stores only the last `seq` and
 its result. `internal/session` checks this before the scheduler sees the command:
 
 - unknown session: `SessionExpired`. Refuse.
