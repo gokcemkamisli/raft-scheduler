@@ -967,7 +967,9 @@ rest of the run mostly unchanged, which shrinking needs.
 A cut link also loses what is on its way. Otherwise a new leader's first messages always
 reach everyone, and the entry that only one member has, which Figure 8 needs, never
 exists. A small share of the messages is late by up to four seconds, so that it arrives
-several elections after it was sent. A **stall** delays a process while its clock runs
+several elections after it was sent. A **slow** member gets its messages later and later,
+like behind a queue that fills up. If it is the leader and can no longer send, old answers
+keep it from stepping down while the others elect a new leader. A **stall** delays a process while its clock runs
 on, a **suspend** stops the clock too.
 
 A failure prints one replay command. Shrinking applies delta debugging to the

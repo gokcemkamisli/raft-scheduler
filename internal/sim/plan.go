@@ -49,6 +49,9 @@ const (
 	Damage FaultKind = "damage"
 	// Cut blocks links between the member and its peers.
 	Cut FaultKind = "cut"
+	// Slow holds back messages to the member, the later ones for longer, like a queue that
+	// fills up. What arrives was sent up to seconds ago.
+	Slow FaultKind = "slow"
 	// Stall delays the member's next turn.
 	Stall FaultKind = "stall"
 	// Suspend is a stall during which the member's clock stands still too.
@@ -60,7 +63,7 @@ const (
 type Fault struct {
 	Kind FaultKind     `json:"kind"`
 	At   time.Duration `json:"at"`
-	// For is how long the member is down, cut off or stalled.
+	// For is how long the member is down, cut off, slowed down or stalled.
 	For time.Duration `json:"for"`
 	// Node is the member to hit. With When, it is the member in the situation.
 	Node int       `json:"node"`
@@ -122,6 +125,21 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 			crash.At, crash.For, crash.When, crash.Skip = 0, 3*time.Second, OldTermOnMajority, 0
 			// A member that sleeps through elections finds several candidates at once.
 			p.Faults = append(p.Faults, crash, randomStall(r, p))
+		}
+	},
+	// Each round builds a stale read. Answers reach the leader late, then it can no longer
+	// send. The others elect a new leader, but the old one keeps hearing from its followers
+	// and does not step down. Its proof that it leads must not come from these answers.
+	"stale": func(r *rand.Rand, p *Plan) {
+		const round = 9 * time.Second
+		p.FaultsEnd, p.End = 3*round, 3*round+12*time.Second
+		for i := range time.Duration(3) {
+			p.Faults = append(p.Faults, Fault{
+				Kind: Slow, At: i * round, When: ReadAnswered, For: round - time.Second,
+			}, Fault{
+				Kind: Cut, At: i*round + between(r, 3*time.Second, 5*time.Second), When: ReadAnswered,
+				For: between(r, 2*time.Second, 4*time.Second), Peers: r.Perm(p.Members), Outbound: true,
+			})
 		}
 	},
 }

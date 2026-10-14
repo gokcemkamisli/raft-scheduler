@@ -80,10 +80,12 @@ type node struct {
 	busyUntil  time.Duration
 	suspended  time.Duration // how long its clock has stood still
 	lastOp     diskOp
-	diskFails  bool // the next disk operation returns an error
-	diskFailed bool // one has, since the last power loss
-	damaged    bool // something it had synced has changed
-	removed    bool // it has stopped for good
+	// Messages sent to the member between these times are slow.
+	slowSince, slowUntil time.Duration
+	diskFails            bool // the next disk operation returns an error
+	diskFailed           bool // one has, since the last power loss
+	damaged              bool // something it had synced has changed
+	removed              bool // it has stopped for good
 
 	// What the current turn has done so far.
 	sentAppends, savedEntries bool
@@ -326,6 +328,8 @@ func (w *world) fire(i int, n *node) {
 	case Cut:
 		w.cut(n, f, 1)
 		w.after(f.For, func() { w.cut(n, f, -1) })
+	case Slow:
+		n.slowSince, n.slowUntil = w.now, w.now+f.For
 	case Stall, Suspend:
 		from := max(n.busyUntil, w.now)
 		n.busyUntil = max(from, w.now+f.For)
@@ -446,6 +450,9 @@ func (t transport) Send(m raft.Message) {
 		if fate.IntN(1000) < w.plan.Late {
 			delay = between(fate, 0, 4*time.Second)
 		}
+	}
+	if to := w.nodes[m.To-1]; w.now < min(to.slowUntil, w.plan.FaultsEnd) {
+		delay += (w.now - to.slowSince) / 2
 	}
 	w.deliver(m, delay)
 }
