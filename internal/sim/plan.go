@@ -1,0 +1,168 @@
+package sim
+
+import (
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"slices"
+	"time"
+)
+
+// Plan describes a run completely: together with the build it determines every
+// event.
+type Plan struct {
+	Seed    uint64 `json:"seed"`
+	Profile string `json:"profile"`
+
+	Members        int           `json:"members"`
+	MaxAppendBytes int           `json:"maxAppendBytes"`
+	MaxDelay       time.Duration `json:"maxDelay"`
+	// Loss and Duplicates are chances per thousand messages.
+	Loss       int `json:"loss"`
+	Duplicates int `json:"duplicates"`
+	// ClockRates holds the speed of each member's clock in thousandths.
+	ClockRates []int64 `json:"clockRates"`
+
+	Faults []Fault `json:"faults"`
+	// FaultsEnd is when all faults stop. By End the cluster must have recovered.
+	FaultsEnd time.Duration `json:"faultsEnd"`
+	End       time.Duration `json:"end"`
+}
+
+// FaultKind says what a fault does to a member.
+type FaultKind string
+
+const (
+	// ProcessCrash stops the process. The page cache survives.
+	ProcessCrash FaultKind = "process crash"
+	// PowerLoss also loses a random part of what was not synced.
+	PowerLoss FaultKind = "power loss"
+	// Cut blocks links between the member and its peers.
+	Cut FaultKind = "cut"
+	// Stall delays the member's next turn.
+	Stall FaultKind = "stall"
+)
+
+// Fault happens once: at the time At, or if When is set, when a member first
+// reaches that situation after At.
+type Fault struct {
+	Kind FaultKind     `json:"kind"`
+	At   time.Duration `json:"at"`
+	// For is how long the member is down, cut off or stalled.
+	For time.Duration `json:"for"`
+	// Node is the member to hit. With When, it is the member in the situation.
+	Node int       `json:"node"`
+	When Situation `json:"when,omitempty"`
+	// Skip ignores that many occurrences of the situation.
+	Skip int `json:"skip,omitempty"`
+
+	// For Cut: the other ends, and which directions are blocked.
+	Peers    []int `json:"peers,omitempty"`
+	Inbound  bool  `json:"inbound,omitempty"`
+	Outbound bool  `json:"outbound,omitempty"`
+}
+
+// profiles steer the generator towards different situations.
+var profiles = map[string]func(*rand.Rand, *Plan){
+	"crash": func(r *rand.Rand, p *Plan) {
+		for range 4 + r.IntN(8) {
+			p.Faults = append(p.Faults, randomCrash(r, p))
+		}
+	},
+	"partition": func(r *rand.Rand, p *Plan) {
+		for range 3 + r.IntN(6) {
+			p.Faults = append(p.Faults, randomCut(r, p))
+		}
+		for range r.IntN(4) {
+			p.Faults = append(p.Faults, randomStall(r, p))
+		}
+	},
+	"mixed": func(r *rand.Rand, p *Plan) {
+		for range 3 + r.IntN(5) {
+			p.Faults = append(p.Faults, randomCrash(r, p), randomCut(r, p))
+		}
+	},
+	// Each round builds Figure 8. The first leader reaches one follower at most, so
+	// its entries stay on a minority. The second one is cut off with nothing but its
+	// own no-op. The next leader with the old entries spreads them and crashes once a
+	// majority has them; the second can then win and overwrite them. Messages with one
+	// entry keep the no-op of a term behind the old entries.
+	"figure8": func(r *rand.Rand, p *Plan) {
+		p.Members, p.MaxAppendBytes, p.FaultsEnd, p.End = 5, 0, 40*time.Second, 55*time.Second
+		for range 8 {
+			for _, peers := range []int{4, 5} {
+				p.Faults = append(p.Faults, Fault{
+					Kind: Cut, When: LeaderElected, For: between(r, 1500*time.Millisecond, 3*time.Second),
+					Peers: r.Perm(5)[:peers], Inbound: true, Outbound: true,
+				})
+			}
+			crash := randomCrash(r, p)
+			crash.At, crash.For, crash.When, crash.Skip = 0, 3*time.Second, OldTermOnMajority, r.IntN(4)
+			// A member that sleeps through elections finds several candidates at once.
+			p.Faults = append(p.Faults, crash, randomStall(r, p))
+		}
+	},
+}
+
+// Profiles returns the names of all profiles.
+func Profiles() []string { return slices.Sorted(maps.Keys(profiles)) }
+
+// NewPlan generates the plan for a seed.
+func NewPlan(profile string, seed uint64) (Plan, error) {
+	fill, ok := profiles[profile]
+	if !ok {
+		return Plan{}, fmt.Errorf("unknown profile %q, want one of %q", profile, Profiles())
+	}
+	r := random(seed, 0, 0, 0)
+	p := Plan{
+		Seed: seed, Profile: profile,
+		Members:        3 + 2*r.IntN(2),
+		MaxAppendBytes: []int{0, 100, 1 << 20}[r.IntN(3)],
+		MaxDelay:       between(r, 2*time.Millisecond, 80*time.Millisecond),
+		Loss:           r.IntN(60),
+		Duplicates:     r.IntN(60),
+		FaultsEnd:      12 * time.Second,
+		End:            24 * time.Second,
+	}
+	fill(r, &p)
+	for range p.Members {
+		p.ClockRates = append(p.ClockRates, 900+r.Int64N(200))
+	}
+	return p, nil
+}
+
+func randomCrash(r *rand.Rand, p *Plan) Fault {
+	f := Fault{Kind: ProcessCrash, At: during(r, p), For: between(r, 50*time.Millisecond, 3*time.Second), Node: r.IntN(p.Members)}
+	if r.IntN(2) == 0 {
+		f.Kind = PowerLoss
+	}
+	if r.IntN(4) > 0 {
+		f.When, f.Skip = crashPoints[r.IntN(len(crashPoints))], r.IntN(4)
+	}
+	return f
+}
+
+func randomCut(r *rand.Rand, p *Plan) Fault {
+	f := Fault{Kind: Cut, At: during(r, p), For: between(r, 100*time.Millisecond, 4*time.Second), Node: r.IntN(p.Members)}
+	f.Peers = r.Perm(p.Members)[:1+r.IntN(p.Members)]
+	direction := r.IntN(4)
+	f.Inbound, f.Outbound = direction != 0, direction != 1
+	return f
+}
+
+func randomStall(r *rand.Rand, p *Plan) Fault {
+	return Fault{Kind: Stall, At: during(r, p), For: between(r, 100*time.Millisecond, 3*time.Second), Node: r.IntN(p.Members)}
+}
+
+func during(r *rand.Rand, p *Plan) time.Duration { return between(r, 0, p.FaultsEnd) }
+
+func between(r *rand.Rand, low, high time.Duration) time.Duration {
+	return low + time.Duration(r.Int64N(int64(high-low)))
+}
+
+// random returns a generator for one purpose, named by a, b and c. Decisions do not
+// share a stream, so removing one fault from a plan leaves the others as they were.
+func random(seed, a, b, c uint64) *rand.Rand {
+	const odd = 0x9e3779b97f4a7c15
+	return rand.New(rand.NewPCG(seed, ((a*odd+b)*odd+c)*odd))
+}
