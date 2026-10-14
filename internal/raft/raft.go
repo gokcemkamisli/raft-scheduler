@@ -47,6 +47,12 @@ type Raft struct {
 	// Leader only.
 	followers         map[MemberID]*follower
 	heartbeatDeadline time.Duration
+	termStart         uint64 // index of the no-op
+
+	// round grows with every group of reads and never starts again.
+	round, roundSent uint64
+	lastID           ReadID
+	reads            []read // oldest first
 
 	// handedOut is what the last Output asked to persist, durable what is known
 	// to be on disk.
@@ -129,6 +135,7 @@ func (r *Raft) Propose(command []byte) (index, term uint64, ok bool) {
 // Output returns what has to be done now, or false if there is nothing.
 func (r *Raft) Output() (Output, bool) {
 	if r.role == Leader {
+		r.sendRound()
 		r.sendNewEntries()
 	}
 	out := r.out
@@ -148,7 +155,8 @@ func (r *Raft) Output() (Output, bool) {
 		out.Committed = r.log.between(r.lastApplied+1, r.commitIndex)
 		r.lastApplied = r.commitIndex
 	}
-	return out, out.MustPersist || len(out.Appends)+len(out.Messages)+len(out.Committed) > 0
+	out.Reads = r.confirmedReads()
+	return out, out.MustPersist || len(out.Appends)+len(out.Messages)+len(out.Committed)+len(out.Reads) > 0
 }
 
 // Persisted reports that everything the last Output asked to persist is durable.
@@ -250,6 +258,7 @@ func (r *Raft) becomeFollower(term uint64, leader MemberID) {
 	r.leader = leader
 	r.votes = nil
 	r.followers = nil
+	r.reads = nil
 }
 
 func (r *Raft) resetElectionDeadline() {

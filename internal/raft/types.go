@@ -102,6 +102,7 @@ type AppendEntries struct {
 	PrevLogTerm  uint64
 	Entries      []Entry
 	LeaderCommit uint64
+	Round        uint64 // see Raft.Read
 }
 
 // AppendEntriesReply answers AppendEntries. MatchIndex is set on success, the
@@ -115,6 +116,7 @@ type AppendEntriesReply struct {
 	// or the index after its last entry.
 	ConflictTerm  uint64
 	ConflictIndex uint64
+	Round         uint64 // of the message that is answered
 }
 
 // InstallSnapshot carries a part of the leader's snapshot to a follower that needs
@@ -126,6 +128,7 @@ type InstallSnapshot struct {
 	Offset            int
 	Data              []byte
 	Done              bool // Data is the last part.
+	Round             uint64
 }
 
 // InstallSnapshotReply asks for the part at NextOffset. A follower that has everything
@@ -133,6 +136,7 @@ type InstallSnapshot struct {
 type InstallSnapshotReply struct {
 	LastIncludedIndex uint64
 	NextOffset        int
+	Round             uint64
 }
 
 // StaleTerm refuses an AppendEntries or InstallSnapshot of an older term. It is not a failed
@@ -173,7 +177,13 @@ type Output struct {
 	// Committed entries must be applied in order, after the state of Snapshot has
 	// replaced that of the state machine.
 	Committed []Entry
+
+	// Reads may be answered now, after Committed has been applied.
+	Reads []ReadID
 }
+
+// ReadID names a read that Raft.Read has accepted.
+type ReadID uint64
 
 // Role is the role of a member in its current term.
 type Role uint8

@@ -17,6 +17,7 @@ type follower struct {
 	matchIndex uint64
 	lastHeard  time.Duration
 	unanswered int
+	round      uint64    // the highest one it has answered
 	transfer   *transfer // of a snapshot, if one has begun
 }
 
@@ -36,7 +37,7 @@ func (r *Raft) becomeLeader() {
 			r.followers[m.ID] = &follower{nextIndex: r.log.last().Index + 1, lastHeard: r.now}
 		}
 	}
-	r.appendAsLeader(EntryNoOp, nil)
+	r.termStart = r.appendAsLeader(EntryNoOp, nil).Index
 	r.heartbeatDeadline = r.now + r.Timing.HeartbeatInterval
 }
 
@@ -106,7 +107,7 @@ func (r *Raft) sendSnapshot(to MemberID) {
 		From: r.ID, To: to, Term: r.hardState.CurrentTerm,
 		Body: InstallSnapshot{
 			LastIncludedIndex: t.LastIncludedIndex, LastIncludedTerm: t.LastIncludedTerm, Configuration: t.Configuration,
-			Offset: t.offset, Data: t.State[t.offset:end:end], Done: end == len(t.State),
+			Offset: t.offset, Data: t.State[t.offset:end:end], Done: end == len(t.State), Round: r.round,
 		},
 	})
 }
@@ -118,7 +119,7 @@ func (r *Raft) sendAppendEntries(to MemberID) {
 	f.nextIndex += uint64(len(entries))
 	r.out.Appends = append(r.out.Appends, Message{
 		From: r.ID, To: to, Term: r.hardState.CurrentTerm,
-		Body: AppendEntries{PrevLogIndex: prev.Index, PrevLogTerm: prev.Term, Entries: entries, LeaderCommit: r.commitIndex},
+		Body: AppendEntries{PrevLogIndex: prev.Index, PrevLogTerm: prev.Term, Entries: entries, LeaderCommit: r.commitIndex, Round: r.round},
 	})
 }
 
@@ -145,7 +146,7 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
 	// Committed entries are the same everywhere, so they need no check, and the log
 	// may no longer hold them.
 	if prev, ok := r.log.at(b.PrevLogIndex); b.PrevLogIndex > r.commitIndex && (!ok || prev.Term != b.PrevLogTerm) {
-		reply := AppendEntriesReply{PrevLogIndex: b.PrevLogIndex, ConflictIndex: r.log.last().Index + 1}
+		reply := AppendEntriesReply{PrevLogIndex: b.PrevLogIndex, ConflictIndex: r.log.last().Index + 1, Round: b.Round}
 		if ok {
 			reply.ConflictTerm = prev.Term
 			reply.ConflictIndex = r.log.firstOfTerm(prev.Index)
@@ -157,7 +158,7 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
 	r.appendMissing(b.Entries)
 	verified := b.PrevLogIndex + uint64(len(b.Entries))
 	r.commitIndex = max(r.commitIndex, min(b.LeaderCommit, verified))
-	r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: verified, PrevLogIndex: b.PrevLogIndex})
+	r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: verified, PrevLogIndex: b.PrevLogIndex, Round: b.Round})
 }
 
 // appendMissing adds the entries the log does not have. Only an entry that
@@ -183,6 +184,7 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
 		return
 	}
 	f.lastHeard = r.now
+	f.round = max(f.round, b.Round)
 	f.unanswered = max(0, f.unanswered-1)
 	if b.Success {
 		f.matchIndex = max(f.matchIndex, b.MatchIndex)
@@ -214,7 +216,7 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
 	if b.LastIncludedIndex <= r.commitIndex || ok && have.Term == b.LastIncludedTerm {
 		r.commitIndex = max(r.commitIndex, b.LastIncludedIndex)
 		r.incoming = nil
-		r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: b.LastIncludedIndex, PrevLogIndex: b.LastIncludedIndex})
+		r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: b.LastIncludedIndex, PrevLogIndex: b.LastIncludedIndex, Round: b.Round})
 		return
 	}
 
@@ -227,11 +229,11 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
 		s.State = append(s.State, b.Data...)
 		if b.Done {
 			r.install(*s)
-			r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: s.LastIncludedIndex, PrevLogIndex: s.LastIncludedIndex})
+			r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: s.LastIncludedIndex, PrevLogIndex: s.LastIncludedIndex, Round: b.Round})
 			return
 		}
 	}
-	r.send(m.From, m.Term, InstallSnapshotReply{LastIncludedIndex: s.LastIncludedIndex, NextOffset: len(s.State)})
+	r.send(m.From, m.Term, InstallSnapshotReply{LastIncludedIndex: s.LastIncludedIndex, NextOffset: len(s.State), Round: b.Round})
 }
 
 // install replaces the whole log. It held no committed entry after the end of the
@@ -250,6 +252,7 @@ func (r *Raft) handleInstallSnapshotReply(from MemberID, b InstallSnapshotReply)
 		return
 	}
 	f.lastHeard = r.now
+	f.round = max(f.round, b.Round)
 	f.unanswered = max(0, f.unanswered-1)
 	if f.transfer != nil && f.transfer.LastIncludedIndex == b.LastIncludedIndex {
 		f.transfer.offset = b.NextOffset
