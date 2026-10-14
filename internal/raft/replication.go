@@ -82,7 +82,7 @@ func (r *Raft) sendAppendEntries(to MemberID) {
 
 func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
 	if m.Term < r.hardState.CurrentTerm {
-		r.send(m.From, r.hardState.CurrentTerm, AppendEntriesReply{PrevLogIndex: b.PrevLogIndex})
+		r.send(m.From, r.hardState.CurrentTerm, StaleTerm{})
 		return
 	}
 	if r.role == Leader {

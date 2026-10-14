@@ -184,6 +184,7 @@ func (r *Raft) Step(now time.Duration, m Message) {
 		if r.role == Leader && current {
 			r.handleAppendEntriesReply(m.From, b)
 		}
+	case StaleTerm: // Only its term matters.
 	default:
 		panic(fmt.Sprintf("raft: unknown message %T", b))
 	}
@@ -201,7 +202,7 @@ func (r *Raft) ignoresTermOf(m Message) bool {
 		return b.VoteGranted
 	case RequestVote:
 		return r.hasLeader()
-	case RequestVoteReply, AppendEntries, AppendEntriesReply:
+	case RequestVoteReply, AppendEntries, AppendEntriesReply, StaleTerm:
 		return false
 	default:
 		panic(fmt.Sprintf("raft: unknown message %T", b))

@@ -291,6 +291,22 @@ func TestFollowerConvergesToTheLeadersLog(t *testing.T) {
 	}
 }
 
+// The refusal of an old message can arrive after its receiver was elected in the very
+// term that the refusal carries. It must not look like a conflict in the log.
+func TestLateRefusalDoesNotMoveTheNewLeader(t *testing.T) {
+	other := newMember(3, 3, HardState{CurrentTerm: 1})
+	other.Step(0, Message{From: 1, To: 3, Term: 0, Body: AppendEntries{PrevLogIndex: 1}})
+	refusal, _ := drain(other)
+
+	r := newMember(1, 3, HardState{})
+	elect(t, r)
+	before := *r.followers[3]
+	r.Step(r.now, refusal[0])
+	if refusal[0].Term != r.hardState.CurrentTerm || r.followers[3].nextIndex != before.nextIndex {
+		t.Errorf("refusal of term %d moved nextIndex from %d to %d", refusal[0].Term, before.nextIndex, r.followers[3].nextIndex)
+	}
+}
+
 func TestTruncationRestoresTheConfiguration(t *testing.T) {
 	newer := Configuration{Members: []Member{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4, Address: "d:1", Learner: true}}}
 	r := newMember(1, 3, HardState{CurrentTerm: 1}, Entry{Index: 2, Term: 1, Kind: EntryConfiguration, Data: newer.Encode()})

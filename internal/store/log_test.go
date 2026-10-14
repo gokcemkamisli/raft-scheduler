@@ -46,6 +46,7 @@ func TestLogRecoversWhatWasAppended(t *testing.T) {
 	mustAppend(t, l, raft.HardState{CurrentTerm: 2, VotedFor: 3}, entry(4, 2, "b"))
 
 	want := Recovered{
+		Batches:   3,
 		HardState: raft.HardState{CurrentTerm: 2, VotedFor: 3},
 		Entries:   []raft.Entry{entry(2, 1, "a"), entry(3, 1, large), entry(4, 2, "b")},
 	}

@@ -22,8 +22,9 @@ type Log struct {
 	next uint64 // number of the next batch
 }
 
-// Recovered is what OpenLog found.
+// Recovered is the state that the batches of a log add up to.
 type Recovered struct {
+	Batches   uint64
 	HardState raft.HardState
 	Entries   []raft.Entry
 	// Torn reports that a last batch was discarded because its sync never
@@ -41,16 +42,12 @@ func OpenLog(fsys FS) (*Log, Recovered, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, Recovered{}, fmt.Errorf("reading log: %w", err)
 	}
-	payloads, size, err := decodeBatches(content, 1)
+	var recovered Recovered
+	size, err := recovered.Replay(content)
 	if err != nil {
 		return nil, Recovered{}, fmt.Errorf("reading log: %w", err)
 	}
-	recovered := Recovered{Torn: size < len(content)}
-	for i, p := range payloads {
-		if err := recovered.replay(p); err != nil {
-			return nil, Recovered{}, fmt.Errorf("log batch %d: %w", i+1, err)
-		}
-	}
+	recovered.Torn = size < len(content)
 
 	file, err := fsys.Create(tempName)
 	if err != nil {
@@ -68,7 +65,7 @@ func OpenLog(fsys FS) (*Log, Recovered, error) {
 	if err := fsys.SyncDir(); err != nil {
 		return nil, Recovered{}, fmt.Errorf("copying log: %w", err)
 	}
-	return &Log{file: file, next: uint64(len(payloads)) + 1}, recovered, nil
+	return &Log{file: file, next: recovered.Batches + 1}, recovered, nil
 }
 
 // Append writes one batch and returns when it is durable. Entries replace
@@ -84,23 +81,39 @@ func (l *Log) Append(hs raft.HardState, entries []raft.Entry) error {
 	return nil
 }
 
-// replay applies one batch to what was recovered so far.
-func (r *Recovered) replay(payload []byte) error {
-	hs, entries, err := decodePayload(payload)
+// Replay adds the batches in content, which must follow the ones already added. It
+// returns the size of the complete ones; a torn batch may come after them.
+func (r *Recovered) Replay(content []byte) (size int, err error) {
+	payloads, size, err := decodeBatches(content, r.Batches+1)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	r.HardState = hs
-	for _, e := range entries {
-		if len(r.Entries) > 0 {
-			first := r.Entries[0].Index
-			if e.Index > first+uint64(len(r.Entries)) {
-				return fmt.Errorf("entry %d leaves a gap: %w", e.Index, ErrDamaged)
-			}
-			r.Entries = r.Entries[:max(e.Index, first)-first]
+	for _, p := range payloads {
+		r.Batches++
+		hs, entries, err := decodePayload(p)
+		if err != nil {
+			return 0, fmt.Errorf("batch %d: %w", r.Batches, err)
 		}
-		r.Entries = append(r.Entries, e)
+		r.HardState = hs
+		for _, e := range entries {
+			if err := r.replace(e); err != nil {
+				return 0, fmt.Errorf("batch %d: %w", r.Batches, err)
+			}
+		}
 	}
+	return size, nil
+}
+
+// replace puts e at its index and removes everything after it.
+func (r *Recovered) replace(e raft.Entry) error {
+	if len(r.Entries) > 0 {
+		first := r.Entries[0].Index
+		if e.Index > first+uint64(len(r.Entries)) {
+			return fmt.Errorf("entry %d leaves a gap: %w", e.Index, ErrDamaged)
+		}
+		r.Entries = r.Entries[:max(e.Index, first)-first]
+	}
+	r.Entries = append(r.Entries, e)
 	return nil
 }
 

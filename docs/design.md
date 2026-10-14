@@ -268,6 +268,7 @@ to one when it installs its first snapshot.
 | `RequestVote`, `RequestVoteReply` | the same, plus `leadershipTransfer` |
 | `AppendEntries` | `prevLogIndex`, `prevLogTerm`, `entries[]`, `leaderCommit`, `round` |
 | `AppendEntriesReply` | `success`, `matchIndex`, `prevLogIndex`, `conflictIndex`, `conflictTerm`, `round` |
+| `StaleTerm` | none. Refuses an `AppendEntries` or `InstallSnapshot` of an older term. |
 | `InstallSnapshot` | `lastIncludedIndex`, `lastIncludedTerm`, `configuration` at that index, `stateLength`, `stateChecksum`, `offset`, `data`, `done`, `round` |
 | `InstallSnapshotReply` | `lastIncludedIndex`, `nextOffset`, `round` |
 | `TimeoutNow` | none |
@@ -288,6 +289,10 @@ After a success the follower sets
 The second bound is the prefix this message has verified. `commitIndex` and
 `lastApplied` never decrease while a process runs. An old duplicate that lowered
 `commitIndex` would also disarm the snapshot check in section 6.5.
+
+An older term is refused with `StaleTerm`, not with a failed `AppendEntriesReply`. A
+refusal carries the refuser's term. If it arrives late, its receiver may lead that very
+term, and would take the refusal for a conflict in the log.
 
 A rejection names `conflictTerm`, the follower's term at `prevLogIndex`, and
 `conflictIndex`, the first index of that term in its log. If the log is too short,

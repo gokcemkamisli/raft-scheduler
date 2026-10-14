@@ -114,6 +114,12 @@ type AppendEntriesReply struct {
 	ConflictIndex uint64
 }
 
+// StaleTerm refuses an AppendEntries of an older term. It is not a failed
+// AppendEntriesReply, because it says nothing about the log: it carries the term of
+// the member that refuses, and by the time it arrives the receiver may lead that term.
+type StaleTerm struct{}
+
+func (StaleTerm) isBody()          {}
 func (PreVote) isBody()            {}
 func (PreVoteReply) isBody()       {}
 func (RequestVote) isBody()        {}
