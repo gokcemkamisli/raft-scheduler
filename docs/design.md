@@ -215,10 +215,10 @@ The core returns one `Output` struct with a field per stage, not a list. Merging
 the outputs of many inputs is then trivial, and there is no way to express a
 wrong order.
 
-`Persisted` carries what the batch made durable: `currentTerm`, `votedFor`, and the
-last index and its term. The leader counts itself
-towards a quorum only up to that index, and a candidate counts its own vote only
-after it. A single-voter cluster needs no special case.
+`Persisted` means that everything the last `Output` asked for is durable: `currentTerm`,
+`votedFor` and the entries. The core remembers what that was, so a caller cannot name
+the wrong index. The leader counts itself towards a quorum only up to that point, and a
+candidate counts its own vote only after it. A single-voter cluster needs no special case.
 
 **A blocking sync stalls the member.** This is accepted. A leader whose disk
 stalls longer than the election timeout is replaced, which is what a user wants.
@@ -956,6 +956,10 @@ list of faults, generated from `(seed, profile)` before the run starts. Two kind
 Message delays come from a hash of the seed, the link and the message's number on
 that link, not from a shared random stream. Removing one fault then leaves the
 rest of the run mostly unchanged, which shrinking needs.
+
+A cut link also loses what is on its way. Otherwise a new leader's first messages always
+reach everyone, and the entry that only one member has, which Figure 8 needs, never
+exists.
 
 A failure prints one replay command. Shrinking applies delta debugging to the
 plan and accepts a smaller plan only if the **same** invariant fails. The result is
