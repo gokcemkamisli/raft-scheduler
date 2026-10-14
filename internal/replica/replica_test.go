@@ -2,6 +2,7 @@ package replica
 
 import (
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -173,5 +174,61 @@ func TestDeposedLeaderDoesNotConfirmAnotherCommand(t *testing.T) {
 	}
 	if calls != 1 || !errors.Is(got, ErrUnknown) {
 		t.Errorf("proposal answered %d times, last with %v; want once with ErrUnknown", calls, got)
+	}
+}
+
+func TestReadIsAnsweredAfterEverythingBeforeItIsApplied(t *testing.T) {
+	r, rec := newReplica(t)
+	lead(t, r)
+	const now = 2 * time.Second
+	r.Propose([]byte("x"), func([]byte, error) {})
+	endTurn(t, r, now)
+	r.Read(func(err error) { rec.note(fmt.Sprintf("read: %v", err)) })
+	endTurn(t, r, now)
+	rec.events = nil
+	r.Receive(now, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntriesReply{Success: true, MatchIndex: 3}})
+	endTurn(t, r, now)
+	if want := []string{"apply x"}; !slices.Equal(rec.events, want) {
+		t.Fatalf("events without proof of leadership = %q, want %q", rec.events, want)
+	}
+	r.Receive(now, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntriesReply{Success: true, MatchIndex: 3, Round: 1}})
+	endTurn(t, r, now)
+	if want := []string{"apply x", "read: <nil>"}; !slices.Equal(rec.events, want) {
+		t.Errorf("events = %q, want %q", rec.events, want)
+	}
+}
+
+// One message can commit an entry and prove the leadership for a read.
+func TestCommittedEntriesAreAppliedBeforeReadsOfTheSameTurn(t *testing.T) {
+	r, rec := newReplica(t)
+	lead(t, r)
+	const now = 2 * time.Second
+	r.Propose([]byte("x"), func([]byte, error) {})
+	r.Read(func(err error) { rec.note(fmt.Sprintf("read: %v", err)) })
+	endTurn(t, r, now)
+	rec.events = nil
+	r.Receive(now, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntriesReply{Success: true, MatchIndex: 3, Round: 1}})
+	endTurn(t, r, now)
+	if want := []string{"apply x", "read: <nil>"}; !slices.Equal(rec.events, want) {
+		t.Errorf("events = %q, want %q", rec.events, want)
+	}
+}
+
+func TestReadsWithoutLeadershipAreRefused(t *testing.T) {
+	r, _ := newReplica(t)
+	var got []error
+	note := func(err error) { got = append(got, err) }
+	r.Read(note)
+	lead(t, r)
+	r.Read(note)
+	r.Read(note)
+	endTurn(t, r, 2*time.Second)
+	if len(got) != 1 {
+		t.Fatalf("%d reads answered before the leader is deposed, want 1", len(got))
+	}
+	r.Receive(2*time.Second, raft.Message{From: 3, To: 1, Term: 2, Body: raft.StaleTerm{}})
+	endTurn(t, r, 2*time.Second)
+	if want := []error{ErrNotLeader, ErrNotLeader, ErrNotLeader}; !slices.Equal(got, want) {
+		t.Errorf("reads answered with %v, want %v", got, want)
 	}
 }

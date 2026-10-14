@@ -5,6 +5,7 @@ package replica
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
@@ -44,7 +45,7 @@ type Options struct {
 }
 
 // Replica is one member. Its methods must be called from one goroutine: Receive and
-// Propose for every input that is waiting, then EndTurn.
+// Propose or Read for every input that is waiting, then EndTurn.
 type Replica struct {
 	Options
 	raft      *raft.Raft
@@ -52,6 +53,7 @@ type Replica struct {
 	transport Transport
 	machine   StateMachine
 	waiting   []proposal // in log order, all of the same term
+	reads     []openRead // oldest first, all of the same term
 
 	appliedBytes int           // since the last snapshot was begun
 	saving       raft.Snapshot // the one that the store is saving
@@ -61,6 +63,12 @@ type Replica struct {
 type proposal struct {
 	index, term uint64
 	done        func(result []byte, err error)
+}
+
+type openRead struct {
+	id   raft.ReadID
+	term uint64
+	done func(error)
 }
 
 // entryOverhead makes entries without data count too.
@@ -85,6 +93,19 @@ func (r *Replica) Propose(command []byte, done func(result []byte, err error)) {
 		return
 	}
 	r.waiting = append(r.waiting, proposal{index, term, done})
+}
+
+// Read calls done exactly once, now or in a later turn, unless the process stops first.
+// If the error is nil, the state machine then contains every command that was
+// acknowledged before the call to Read. ErrNotLeader means that it may not.
+func (r *Replica) Read(done func(error)) {
+	r.failDeposed()
+	id, ok := r.raft.Read()
+	if !ok {
+		done(ErrNotLeader)
+		return
+	}
+	r.reads = append(r.reads, openRead{id, r.raft.Status().CurrentTerm, done})
 }
 
 // EndTurn tells Raft the time and handles all effects of the turn's inputs. After an
@@ -153,6 +174,14 @@ func (r *Replica) handle(out raft.Output) error {
 	for _, e := range out.Committed {
 		r.apply(e)
 	}
+	for _, id := range out.Reads {
+		next := r.reads[0]
+		if next.id != id {
+			panic(fmt.Sprintf("read %d confirmed before read %d", id, next.id))
+		}
+		r.reads = r.reads[1:]
+		next.done(nil)
+	}
 	return nil
 }
 
@@ -174,14 +203,21 @@ func (r *Replica) apply(e raft.Entry) {
 	}
 }
 
-// failDeposed answers the proposals of a term that this member no longer leads.
+// failDeposed answers the reads and proposals of a term that this member no longer
+// leads.
 func (r *Replica) failDeposed() {
 	s := r.raft.Status()
-	if len(r.waiting) == 0 || s.Role == raft.Leader && s.CurrentTerm == r.waiting[0].term {
-		return
+	leads := func(term uint64) bool { return s.Role == raft.Leader && s.CurrentTerm == term }
+	if len(r.reads) > 0 && !leads(r.reads[0].term) {
+		for _, read := range r.reads {
+			read.done(ErrNotLeader)
+		}
+		r.reads = nil
 	}
-	for _, p := range r.waiting {
-		p.done(nil, ErrUnknown)
+	if len(r.waiting) > 0 && !leads(r.waiting[0].term) {
+		for _, p := range r.waiting {
+			p.done(nil, ErrUnknown)
+		}
+		r.waiting = nil
 	}
-	r.waiting = nil
 }
