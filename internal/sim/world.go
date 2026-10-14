@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -437,24 +438,33 @@ func (t transport) Send(m raft.Message) {
 
 	l := link{n.number, int(m.To) - 1}
 	w.sent[l]++
-	fate := random(w.plan.Seed, 3, uint64(l.from*w.plan.Members+l.to), w.sent[l])
+	delays := w.travel(random(w.plan.Seed, 3, uint64(l.from*w.plan.Members+l.to), w.sent[l]))
+	if len(delays) == 0 {
+		w.record("drop", n, m)
+	}
+	for _, delay := range delays {
+		if to := w.nodes[m.To-1]; w.now < min(to.slowUntil, w.plan.FaultsEnd) {
+			delay += (w.now - to.slowSince) / 2
+		}
+		w.deliver(m, delay)
+	}
+}
+
+// travel returns after which times the copies of something sent now arrive.
+func (w *world) travel(fate *rand.Rand) (delays []time.Duration) {
 	delay := between(fate, 0, w.plan.MaxDelay)
 	if w.now < w.plan.FaultsEnd {
 		if fate.IntN(1000) < w.plan.Loss {
-			w.record("drop", n, m)
-			return
+			return nil
 		}
 		if fate.IntN(1000) < w.plan.Duplicates {
-			w.deliver(m, between(fate, 0, 20*w.plan.MaxDelay))
+			delays = append(delays, between(fate, 0, 20*w.plan.MaxDelay))
 		}
 		if fate.IntN(1000) < w.plan.Late {
 			delay = between(fate, 0, 4*time.Second)
 		}
 	}
-	if to := w.nodes[m.To-1]; w.now < min(to.slowUntil, w.plan.FaultsEnd) {
-		delay += (w.now - to.slowSince) / 2
-	}
-	w.deliver(m, delay)
+	return append(delays, delay)
 }
 
 // deliver hands over a message after a delay. A link that is cut by then loses what
