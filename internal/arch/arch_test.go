@@ -27,7 +27,7 @@ const (
 var pureImports = map[string][]string{
 	"bytes": nil, "cmp": nil, "encoding/binary": nil, "errors": nil, "math": nil, "slices": nil, "strings": nil,
 	"fmt":          {"Errorf", "Sprintf"},
-	"maps":         {"Clone", "Copy", "DeleteFunc", "Equal", "EqualFunc", "Keys"},
+	"maps":         {"Clone", "Copy", "Equal", "Keys"},
 	"math/rand/v2": {"Rand"},
 	"time":         {"Duration", "Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour"},
 }
@@ -111,7 +111,7 @@ func sourceFiles(t *testing.T) map[string][]string {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && (d.Name() == "testdata" || d.Name() == "tools" || len(d.Name()) > 1 && d.Name()[0] == '.') {
+		if d.IsDir() && len(d.Name()) > 1 && d.Name()[0] == '.' {
 			return fs.SkipDir
 		}
 		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
@@ -185,7 +185,8 @@ func checkPure(t *testing.T, fset *token.FileSet, files []*ast.File) (problems [
 			case *ast.ChanType, *ast.SendStmt, *ast.SelectStmt:
 				report(n, "a pure package must not use channels: take input as arguments and return output")
 			case *ast.RangeStmt:
-				if _, isMap := info.TypeOf(n.X).Underlying().(*types.Map); isMap {
+				switch info.TypeOf(n.X).Underlying().(type) {
+				case *types.Map, *types.Interface: // A type parameter may stand for a map.
 					report(n, "the order of a map is random: range over slices.Sorted(maps.Keys(m))")
 				}
 			case *ast.CallExpr:
@@ -198,15 +199,17 @@ func checkPure(t *testing.T, fset *token.FileSet, files []*ast.File) (problems [
 				if uses(n, "maps", "Keys") && !sorted[n] {
 					report(n, "the order of maps.Keys is random: use slices.Sorted(maps.Keys(m))")
 				}
-				x, ok := n.X.(*ast.Ident)
-				if !ok {
+			case *ast.Ident:
+				o := info.Uses[n]
+				if b, ok := o.(*types.Builtin); ok && strings.HasPrefix(b.Name(), "print") {
+					report(n, "a pure package must not use %s: %s", b.Name(), instead["fmt"])
+				}
+				// Methods and fields have a type of their own, which was allowed.
+				if o == nil || o.Pkg() == nil || o.Parent() != o.Pkg().Scope() {
 					return true
 				}
-				if pkg, ok := info.Uses[x].(*types.PkgName); ok {
-					path := pkg.Imported().Path()
-					if names := pureImports[path]; names != nil && !slices.Contains(names, n.Sel.Name) {
-						report(n, "a pure package must not use %s.%s: %s", x.Name, n.Sel.Name, instead[path])
-					}
+				if names := pureImports[o.Pkg().Path()]; names != nil && !slices.Contains(names, o.Name()) {
+					report(n, "a pure package must not use %s.%s: %s", o.Pkg().Name(), o.Name(), instead[o.Pkg().Path()])
 				}
 			}
 			return true
