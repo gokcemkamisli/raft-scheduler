@@ -236,15 +236,16 @@ func TestLeaderCountsItsOwnCopyOnlyWhenDurable(t *testing.T) {
 }
 
 func TestOldDuplicateRemovesNothing(t *testing.T) {
-	first, second := command(2, 1, "a"), command(3, 1, "b")
+	entries := []Entry{command(2, 1, "a"), command(3, 1, "b"), command(4, 1, "c")}
 	r := newMember(1, 3, HardState{CurrentTerm: 1})
-	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 1, Entries: []Entry{first, second}, LeaderCommit: 3}})
+	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 1, Entries: entries, LeaderCommit: 2}})
 	drain(r)
 
-	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 1, Entries: []Entry{first}, LeaderCommit: 2}})
+	// Entry 3 is not committed, so only its term shows that it is no conflict.
+	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 1, Entries: entries[:2], LeaderCommit: 1}})
 	out, _ := r.Output()
-	if out.MustPersist || r.log.last().Index != 3 || r.commitIndex != 3 {
-		t.Errorf("after a duplicate: persists = %t, last = %d, commitIndex = %d; want false, 3, 3",
+	if out.MustPersist || r.log.last().Index != 4 || r.commitIndex != 2 {
+		t.Errorf("after a duplicate: persists = %t, last = %d, commitIndex = %d; want false, 4, 2",
 			out.MustPersist, r.log.last().Index, r.commitIndex)
 	}
 }
@@ -254,6 +255,32 @@ func TestCommitIndexStaysWithinVerifiedPrefix(t *testing.T) {
 	r.Step(0, Message{From: 2, To: 1, Term: 3, Body: AppendEntries{PrevLogIndex: 2, PrevLogTerm: 1, LeaderCommit: 3}})
 	if r.commitIndex != 2 {
 		t.Errorf("commitIndex = %d, want 2: entry 3 was not verified", r.commitIndex)
+	}
+	sent, _ := drain(r)
+	if got := bodies[AppendEntriesReply](sent)[0].MatchIndex; got != 2 {
+		t.Errorf("follower confirms entries up to %d, want 2: entry 3 was not verified", got)
+	}
+}
+
+func TestDelayedSuccessDoesNotLowerMatchIndex(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	elect(t, r)
+	r.Propose([]byte("x"))
+	drain(r)
+	for _, match := range []uint64{3, 2} {
+		r.Step(r.now, Message{From: 2, To: 1, Term: 1, Body: AppendEntriesReply{Success: true, MatchIndex: match}})
+	}
+	if got := r.matchIndex(2); got != 3 {
+		t.Errorf("matchIndex = %d after a delayed reply, want 3", got)
+	}
+}
+
+func TestShortLogIsReportedAtOnce(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 1}, command(2, 1, "a"))
+	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 900, PrevLogTerm: 1}})
+	sent, _ := drain(r)
+	if got := bodies[AppendEntriesReply](sent)[0].ConflictIndex; got != 3 {
+		t.Errorf("ConflictIndex = %d, want 3, the first missing entry", got)
 	}
 }
 

@@ -74,13 +74,16 @@ func New(o Options, s State, now time.Duration) *Raft {
 
 // Status returns the volatile state.
 func (r *Raft) Status() Status {
-	return Status{
+	s := Status{
 		Role:        r.role,
 		CurrentTerm: r.hardState.CurrentTerm,
-		Leader:      r.leader,
 		CommitIndex: r.commitIndex,
 		LastIndex:   r.log.last().Index,
 	}
+	if r.hasLeader() {
+		s.Leader = r.leader
+	}
+	return s
 }
 
 // Entry returns the log entry at index, if the log still holds it.
@@ -110,7 +113,7 @@ func (r *Raft) Output() (Output, bool) {
 
 	last := r.log.last().Index
 	if r.log.unsaved <= last {
-		out.Entries = r.log.between(r.log.unsaved, last, maxInt)
+		out.Entries = r.log.between(r.log.unsaved, last)
 		r.log.unsaved = last + 1
 	}
 	if len(out.Entries) > 0 || r.hardState != r.durable.HardState {
@@ -119,13 +122,11 @@ func (r *Raft) Output() (Output, bool) {
 		r.handedOut = durableState{r.hardState, last}
 	}
 	if r.lastApplied < r.commitIndex {
-		out.Committed = r.log.between(r.lastApplied+1, r.commitIndex, maxInt)
+		out.Committed = r.log.between(r.lastApplied+1, r.commitIndex)
 		r.lastApplied = r.commitIndex
 	}
 	return out, out.MustPersist || len(out.Appends)+len(out.Messages)+len(out.Committed) > 0
 }
-
-const maxInt = int(^uint(0) >> 1)
 
 // Persisted reports that everything the last Output asked to persist is durable.
 // Only now does the member count its own vote and its own copy of an entry.

@@ -135,7 +135,7 @@ func decodePayload(b []byte) (hs raft.HardState, entries []raft.Entry, err error
 	hs.CurrentTerm = d.uvarint()
 	hs.VotedFor = raft.MemberID(d.uvarint())
 	for len(d.rest) > 0 && !d.failed {
-		e := raft.Entry{Index: d.uvarint(), Term: d.uvarint(), Kind: raft.EntryKind(d.bytes(1)[0])}
+		e := raft.Entry{Index: d.uvarint(), Term: d.uvarint(), Kind: raft.EntryKind(d.byte())}
 		e.Data = d.bytes(d.uvarint())
 		entries = append(entries, e)
 	}
@@ -145,7 +145,7 @@ func decodePayload(b []byte) (hs raft.HardState, entries []raft.Entry, err error
 	return hs, entries, nil
 }
 
-// decoder reads values from the front of rest. After a failure it returns zeros.
+// decoder reads values from the front of rest. After a failure it returns zero values.
 type decoder struct {
 	rest   []byte
 	failed bool
@@ -164,9 +164,16 @@ func (d *decoder) uvarint() uint64 {
 func (d *decoder) bytes(n uint64) []byte {
 	if n > uint64(len(d.rest)) {
 		d.failed, d.rest = true, nil
-		return make([]byte, 1)
+		return nil
 	}
 	b := d.rest[:n:n]
 	d.rest = d.rest[n:]
 	return b
+}
+
+func (d *decoder) byte() byte {
+	if b := d.bytes(1); !d.failed {
+		return b[0]
+	}
+	return 0
 }

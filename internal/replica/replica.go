@@ -71,6 +71,8 @@ func (r *Replica) Propose(command []byte, done func(result []byte, err error)) {
 // error the process must stop.
 func (r *Replica) EndTurn(now time.Duration) error {
 	r.raft.Tick(now)
+	// Handling an output can cause another one: once a candidate's vote or a leader's
+	// entry is durable, it may have a quorum.
 	for {
 		out, ok := r.raft.Output()
 		if !ok {

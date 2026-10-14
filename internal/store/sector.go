@@ -116,12 +116,13 @@ func decodeBatch(rest []byte, number uint64) (payload []byte, count int, err err
 
 // checkTorn reports ErrDamaged unless rest is what a crash can leave of the batch.
 // The next batch is written only after the sync of this one returned, so rest must
-// hold nothing but empty sectors and sectors of this batch.
+// hold nothing but empty sectors and sectors of this batch, and not more of them than
+// the batch has: longer rest proves that a later batch was begun.
 func checkTorn(rest []byte, number uint64) error {
 	count := 0
 	for no, sector := range sectors(rest) {
 		state, n := decodeSector(sector, number, no)
-		if state == sectorDamaged || state == sectorValid && count != 0 && n != count {
+		if state == sectorDamaged || count != 0 && (no >= count || state == sectorValid && n != count) {
 			return fmt.Errorf("sector %d: %w", no, ErrDamaged)
 		}
 		if state == sectorValid {

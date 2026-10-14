@@ -55,7 +55,8 @@ type State struct {
 }
 
 // Message is sent from one member to another. Term is the sender's current term,
-// except for a pre-vote, which carries the term the sender would campaign in.
+// except for a pre-vote and its granted reply, which carry the term that the
+// candidate would campaign in.
 //
 // A message never changes after it was created, even if it waits for the disk
 // while the sender moves on to another term.
@@ -169,7 +170,7 @@ func (r Role) String() string {
 type Status struct {
 	Role        Role
 	CurrentTerm uint64
-	Leader      MemberID
+	Leader      MemberID // heard from recently, or 0
 	CommitIndex uint64
 	LastIndex   uint64
 }

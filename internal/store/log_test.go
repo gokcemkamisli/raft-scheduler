@@ -112,6 +112,20 @@ func TestDamageIsNotMistakenForATornBatch(t *testing.T) {
 	}
 }
 
+// A batch with a lost sector and something behind it was synced, so the loss is damage,
+// even if the later batch is empty.
+func TestLostSectorBeforeALaterBatchIsDamage(t *testing.T) {
+	file := encodeBatch(1, []byte("x"))
+	clear(file[:sectorSize])
+	if _, _, err := decodeBatches(file, 1); err != nil {
+		t.Errorf("torn last batch: %v, want no error", err)
+	}
+	file = append(file, make([]byte, sectorSize)...)
+	if _, _, err := decodeBatches(file, 1); !errors.Is(err, ErrDamaged) {
+		t.Errorf("with an empty sector behind it: error = %v, want ErrDamaged", err)
+	}
+}
+
 func TestDamagedLogIsNotOpened(t *testing.T) {
 	dir := t.TempDir()
 	file, _ := twoBatches()

@@ -50,16 +50,22 @@ func (l *raftLog) at(index uint64) (Entry, bool) {
 	return l.entries[index-l.base()], true
 }
 
-// between returns the entries from first to last, but stops after the entry with
-// which their data exceeds maxBytes. It returns at least one entry if first <= last.
-func (l *raftLog) between(first, last uint64, maxBytes int) []Entry {
-	end, size := first, 0
-	for end <= last && size <= maxBytes {
-		size += len(l.entries[end-l.base()].Data) + 1
-		end++
-	}
-	lo, hi := first-l.base(), end-l.base()
+// between returns the entries from first to last, or none if last is first-1.
+func (l *raftLog) between(first, last uint64) []Entry {
+	lo, hi := first-l.base(), last+1-l.base()
 	return l.entries[lo:hi:hi]
+}
+
+// from returns the entries from first on. It stops after the one that brings their
+// data to maxBytes, so there is at least one if the log has any.
+func (l *raftLog) from(first uint64, maxBytes int) []Entry {
+	entries, size := l.between(first, l.last().Index), 0
+	for i, e := range entries {
+		if size += len(e.Data); size >= maxBytes {
+			return entries[: i+1 : i+1]
+		}
+	}
+	return entries
 }
 
 func (l *raftLog) append(e Entry) {
@@ -88,17 +94,18 @@ func (l *raftLog) truncate(index uint64) {
 	l.unsaved = min(l.unsaved, index)
 }
 
-// firstIndexOf returns the first index in the log with the same term as the entry
-// at index.
-func (l *raftLog) firstIndexOf(term, index uint64) uint64 {
+// firstOfTerm returns the first index in the log with the same term as the entry at
+// index.
+func (l *raftLog) firstOfTerm(index uint64) uint64 {
+	term := l.entries[index-l.base()].Term
 	for index > l.base()+1 && l.entries[index-1-l.base()].Term == term {
 		index--
 	}
 	return index
 }
 
-// lastIndexOf returns the last index with the given term, or 0.
-func (l *raftLog) lastIndexOf(term uint64) uint64 {
+// lastOfTerm returns the last index with the given term, or 0.
+func (l *raftLog) lastOfTerm(term uint64) uint64 {
 	for i := len(l.entries) - 1; i >= 0 && l.entries[i].Term >= term; i-- {
 		if l.entries[i].Term == term {
 			return l.entries[i].Index

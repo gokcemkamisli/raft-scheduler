@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// maxUnanswered bounds the AppendEntries with entries sent to one follower
-// without an answer.
+// maxUnanswered bounds the AppendEntries sent to one follower without an answer. A
+// heartbeat starts the count again, because the messages may be lost.
 const maxUnanswered = 16
 
 // follower is what the leader knows about another member.
@@ -72,7 +72,7 @@ func (r *Raft) sendAppendEntries(to MemberID) {
 	if !ok {
 		panic(fmt.Sprintf("raft: member %d needs entry %d, log starts after %d", to, f.nextIndex-1, r.log.base()))
 	}
-	entries := r.log.between(f.nextIndex, r.log.last().Index, r.MaxAppendBytes)
+	entries := r.log.from(f.nextIndex, r.MaxAppendBytes)
 	f.nextIndex += uint64(len(entries))
 	r.out.Appends = append(r.out.Appends, Message{
 		From: r.ID, To: to, Term: r.hardState.CurrentTerm,
@@ -92,12 +92,13 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
 	r.leaderContact = r.now
 	r.resetElectionDeadline()
 
-	// Committed entries are the same everywhere, so they need no check.
+	// Committed entries are the same everywhere, so they need no check, and the log
+	// may no longer hold them.
 	if prev, ok := r.log.at(b.PrevLogIndex); b.PrevLogIndex > r.commitIndex && (!ok || prev.Term != b.PrevLogTerm) {
 		reply := AppendEntriesReply{PrevLogIndex: b.PrevLogIndex, ConflictIndex: r.log.last().Index + 1}
 		if ok {
 			reply.ConflictTerm = prev.Term
-			reply.ConflictIndex = r.log.firstIndexOf(prev.Term, prev.Index)
+			reply.ConflictIndex = r.log.firstOfTerm(prev.Index)
 		}
 		r.send(m.From, m.Term, reply)
 		return
@@ -143,7 +144,7 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
 		return // Older than a success that has already arrived.
 	}
 	next := b.ConflictIndex
-	if last := r.log.lastIndexOf(b.ConflictTerm); b.ConflictTerm > 0 && last > 0 {
+	if last := r.log.lastOfTerm(b.ConflictTerm); b.ConflictTerm > 0 && last > 0 {
 		next = last + 1
 	}
 	// The conflict lies at or before PrevLogIndex, so nextIndex moves back.

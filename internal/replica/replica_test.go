@@ -1,0 +1,156 @@
+package replica
+
+import (
+	"errors"
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
+	"github.com/gokcemkamisli/raft-scheduler/internal/store"
+)
+
+// recorder notes the order of everything a replica does.
+type recorder struct {
+	store.FS
+	events []string
+}
+
+func (r *recorder) note(s string) { r.events = append(r.events, s) }
+
+func (r *recorder) Create(name string) (store.File, error) {
+	f, err := r.FS.Create(name)
+	return recordedFile{f, r}, err
+}
+
+type recordedFile struct {
+	store.File
+	r *recorder
+}
+
+func (f recordedFile) Sync() error {
+	f.r.note("sync")
+	return f.File.Sync()
+}
+
+func (r *recorder) Send(m raft.Message) {
+	switch b := m.Body.(type) {
+	case raft.AppendEntries:
+		r.note("send entries")
+	case raft.AppendEntriesReply:
+		if b.Success {
+			r.note("send success")
+		}
+	case raft.RequestVoteReply:
+		r.note("send vote")
+	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.StaleTerm:
+	}
+}
+
+func (r *recorder) Apply(_ uint64, command []byte) []byte {
+	r.note("apply " + string(command))
+	return []byte("result of " + string(command))
+}
+
+func newReplica(t *testing.T) (*Replica, *recorder) {
+	t.Helper()
+	rec := &recorder{FS: store.Dir(t.TempDir())}
+	log, _, err := store.OpenLog(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := raft.New(raft.Options{
+		ID: 1, Timing: raft.Timing{ElectionTimeout: time.Second, HeartbeatInterval: time.Second / 10},
+		MaxAppendBytes: 1 << 20, Rand: rand.New(rand.NewPCG(1, 1)),
+	}, raft.State{Snapshot: raft.Snapshot{
+		LastIncludedIndex: 1,
+		Configuration:     raft.Configuration{Members: []raft.Member{{ID: 1}, {ID: 2}, {ID: 3}}},
+	}}, 0)
+	rec.events = nil
+	return New(core, log, rec, rec), rec
+}
+
+func endTurn(t *testing.T, r *Replica, now time.Duration) {
+	t.Helper()
+	if err := r.EndTurn(now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lead makes the replica the leader of term 1 at 2 s.
+func lead(t *testing.T, r *Replica) {
+	t.Helper()
+	const now = 2 * time.Second
+	endTurn(t, r, now)
+	r.Receive(now, raft.Message{From: 2, To: 1, Term: 1, Body: raft.PreVoteReply{VoteGranted: true}})
+	endTurn(t, r, now)
+	r.Receive(now, raft.Message{From: 2, To: 1, Term: 1, Body: raft.RequestVoteReply{VoteGranted: true}})
+	endTurn(t, r, now)
+}
+
+func TestFollowerSyncsBeforeItAnswersAndThenApplies(t *testing.T) {
+	r, rec := newReplica(t)
+	r.Receive(0, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntries{
+		PrevLogIndex: 1, Entries: []raft.Entry{{Index: 2, Term: 1, Data: []byte("x")}}, LeaderCommit: 2,
+	}})
+	endTurn(t, r, 0)
+	if want := []string{"sync", "send success", "apply x"}; !slices.Equal(rec.events, want) {
+		t.Errorf("events = %q, want %q", rec.events, want)
+	}
+}
+
+func TestLeaderSendsEntriesBeforeItsOwnSync(t *testing.T) {
+	r, rec := newReplica(t)
+	lead(t, r)
+	rec.events = nil
+	r.Propose([]byte("x"), func([]byte, error) {})
+	endTurn(t, r, 2*time.Second)
+	if want := []string{"send entries", "send entries", "sync"}; !slices.Equal(rec.events, want) {
+		t.Errorf("events = %q, want %q", rec.events, want)
+	}
+}
+
+func TestProposalGetsItsResult(t *testing.T) {
+	r, _ := newReplica(t)
+	lead(t, r)
+	var result string
+	r.Propose([]byte("x"), func(b []byte, err error) { result = string(b) })
+	endTurn(t, r, 2*time.Second)
+	r.Receive(2*time.Second, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntriesReply{Success: true, MatchIndex: 3}})
+	endTurn(t, r, 2*time.Second)
+	if want := "result of x"; result != want {
+		t.Errorf("result = %q, want %q", result, want)
+	}
+}
+
+func TestFollowerRefusesProposals(t *testing.T) {
+	r, _ := newReplica(t)
+	var got error
+	r.Propose([]byte("x"), func(_ []byte, err error) { got = err })
+	if !errors.Is(got, ErrNotLeader) {
+		t.Errorf("error = %v, want ErrNotLeader", got)
+	}
+}
+
+// Another command can be committed at the index of a proposal in the very turn in
+// which the leader is deposed. The proposal must not get that command's result.
+func TestDeposedLeaderDoesNotConfirmAnotherCommand(t *testing.T) {
+	r, rec := newReplica(t)
+	lead(t, r)
+	var got error
+	calls := 0
+	r.Propose([]byte("mine"), func(_ []byte, err error) { got = err; calls++ })
+	endTurn(t, r, 2*time.Second)
+	r.Receive(2*time.Second, raft.Message{From: 3, To: 1, Term: 2, Body: raft.AppendEntries{
+		PrevLogIndex: 1, LeaderCommit: 3,
+		Entries: []raft.Entry{{Index: 2, Term: 2, Kind: raft.EntryNoOp}, {Index: 3, Term: 2, Data: []byte("other")}},
+	}})
+	endTurn(t, r, 2*time.Second)
+	if !slices.Contains(rec.events, "apply other") {
+		t.Fatalf("events = %q, want the other command applied", rec.events)
+	}
+	if calls != 1 || !errors.Is(got, ErrUnknown) {
+		t.Errorf("proposal answered %d times, last with %v; want once with ErrUnknown", calls, got)
+	}
+}
