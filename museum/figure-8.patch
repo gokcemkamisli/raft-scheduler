@@ -1,0 +1,21 @@
+The leader commits an entry of an earlier term as soon as a majority has it (paper,
+section 5.4.2, Figure 8). A member with a newer last term can still win and overwrite it.
+
+Profile: figure8
+Runs: 600
+Caught by: a new leader has every committed entry
+
+diff --git a/internal/raft/replication.go b/internal/raft/replication.go
+index 8c34f74..4250a35 100644
+--- a/internal/raft/replication.go
++++ b/internal/raft/replication.go
+@@ -165,8 +165,7 @@ func (r *Raft) advanceCommitIndex() {
+ 			return
+ 		}
+ 		hasEntry := func(id MemberID) bool { return r.matchIndex(id) >= index }
+-		e, _ := r.log.at(index)
+-		if e.Term == r.hardState.CurrentTerm && r.log.configuration().HasQuorum(hasEntry) {
++		if r.log.configuration().HasQuorum(hasEntry) {
+ 			r.commitIndex = index
+ 			return
+ 		}

@@ -1,0 +1,18 @@
+A vote leaves before it is durable. If the member crashes in between, it has forgotten
+the vote and can give another one in the same term.
+
+Profile: crash
+Runs: 40
+Caught by: each message is backed by durable state
+
+diff --git a/internal/raft/election.go b/internal/raft/election.go
+index fb3902f..042ff9b 100644
+--- a/internal/raft/election.go
++++ b/internal/raft/election.go
+@@ -77,5 +77,5 @@ func (r *Raft) handleRequestVote(m Message, b RequestVote) {
+ 		r.hardState.VotedFor = m.From
+ 		r.resetElectionDeadline()
+ 	}
+-	r.send(m.From, r.hardState.CurrentTerm, RequestVoteReply{VoteGranted: granted})
++	r.out.Appends = append(r.out.Appends, Message{From: r.ID, To: m.From, Term: r.hardState.CurrentTerm, Body: RequestVoteReply{VoteGranted: granted}})
+ }
