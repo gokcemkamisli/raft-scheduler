@@ -37,6 +37,9 @@ const (
 	OldTermMessage      Situation = "a message of an old term arrives"
 	EntriesRejected     Situation = "a follower rejects entries that do not fit its log"
 	AllDown             Situation = "all members are down"
+	DiskFailed          Situation = "a member stops because its disk failed"
+	PowerLossAfterError Situation = "power loss after an earlier disk failure"
+	DamageFound         Situation = "a member finds damage and stops for good"
 )
 
 // Situations returns every situation a campaign must reach.
@@ -44,5 +47,6 @@ func Situations() []Situation {
 	return append([]Situation{
 		LeaderElected, LeaderAtRisk, TornBatch, OldTermOnMajority, OldTermOverwritten, ConflictOverwritten, TwoLeaders,
 		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected, AllDown,
+		DiskFailed, PowerLossAfterError, DamageFound,
 	}, crashPoints...)
 }

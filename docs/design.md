@@ -606,8 +606,8 @@ hold the encoded state in chunks. The last one is the **trailer**:
 The state contains sessions with their stored results, workflows, tasks, leases
 with their tokens, ready queues and limits. A file without a valid trailer is not
 a snapshot. Chunk offsets in `InstallSnapshot` refer to the state only. The receiver
-writes its own trailer: the member part is its own, the Raft part and the checksum
-come from the message, never from local knowledge. A member that kept its old
+writes its own trailer: the member part is its own, the Raft part comes from the
+message, never from local knowledge. A member that kept its old
 configuration would later count votes in a cluster that no longer exists.
 
 `logStart` is the number of the first batch in the oldest segment that recovery
@@ -616,9 +616,8 @@ log is empty. It is fixed when a save begins. The current segment is never delet
 even if it holds no entries, because it may hold the newest vote. Older segments are
 garbage, even if a crash brings some of them back. `currentTerm` and `votedFor` are not in
 the snapshot: they are in every batch, and every segment starts with one. If a crash took
-the first batch of a new segment, recovery writes an empty batch in its place. Recovery replays all batches from
-`logStart` in order, including replaced entries, and only then drops what lies below
-the log's first index.
+the first batch of a new segment, recovery writes an empty batch in its place.
+Recovery replays all batches from `logStart` in order, including replaced entries.
 
 **Saving.** The state is encoded in memory at one applied index. Each turn then
 writes one chunk to `snapshot.tmp` and syncs it, so the loop keeps running. After
@@ -971,9 +970,10 @@ a plan file that replays with one command.
 
 It keeps two views: what a process reads now, and per sector what could survive.
 Power loss picks old or new for each unsynced sector, and a subset of unsynced
-directory operations. A process crash keeps the first view. A failed sync marks
-the sectors clean but not durable, so a process restart still reads them and a
-later power loss removes them.
+directory operations. A process crash keeps the first view. After a
+failed sync of a file nothing that is written to it becomes durable any more, although
+the process still reads it and later syncs succeed. A failed directory sync makes a
+random part of the changes durable and forgets the others in the same way.
 
 ### 8.3 Coverage
 
@@ -1111,7 +1111,8 @@ before.
 | Late duplicate with an older `seq` is executed | linearizability | 2 |
 | Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
 | Session table missing from the snapshot | state equality; linearizability | 2 |
-| Last batch trusted after a failed sync | committed entry durable on a quorum | 2 |
+| Failed sync tried again | send check | 2 |
+| Damaged last batch taken for a torn write | a member recovers everything it has synced | 2 |
 | Older snapshot installed over newer state | durable state covers acknowledged entries | 2 |
 | Log deleted before the snapshot is durable | recovery fails; committed entry lost | 2 |
 | Configuration change before a commit in the term | one leader per term; same entry applied | 3 |

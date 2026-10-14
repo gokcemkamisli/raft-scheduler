@@ -40,6 +40,10 @@ const (
 	ProcessCrash FaultKind = "process crash"
 	// PowerLoss also loses a random part of what was not synced.
 	PowerLoss FaultKind = "power loss"
+	// DiskFails lets the member's next disk operation fail.
+	DiskFails FaultKind = "disk fails"
+	// Damage is a process crash that also changes a bit the member has synced.
+	Damage FaultKind = "damage"
 	// Cut blocks links between the member and its peers.
 	Cut FaultKind = "cut"
 	// Stall delays the member's next turn.
@@ -73,6 +77,9 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 	"crash": func(r *rand.Rand, p *Plan) {
 		for range 4 + r.IntN(8) {
 			p.Faults = append(p.Faults, randomCrash(r, p))
+		}
+		for n := range r.IntN((p.Members + 1) / 2) { // Always a minority.
+			p.Faults = append(p.Faults, Fault{Kind: Damage, At: during(r, p), For: time.Second, Node: n})
 		}
 		if r.IntN(3) == 0 { // The power fails for the whole cluster.
 			at := during(r, p)
@@ -147,8 +154,11 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 
 func randomCrash(r *rand.Rand, p *Plan) Fault {
 	f := Fault{Kind: ProcessCrash, At: during(r, p), For: between(r, 50*time.Millisecond, 3*time.Second)}
-	if r.IntN(2) == 0 {
+	switch r.IntN(5) {
+	case 0, 1:
 		f.Kind = PowerLoss
+	case 2:
+		f.Kind = DiskFails
 	}
 	if r.IntN(4) > 0 {
 		f.When, f.Skip = crashPoints[r.IntN(len(crashPoints))], r.IntN(4)

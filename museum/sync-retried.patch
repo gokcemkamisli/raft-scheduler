@@ -1,0 +1,23 @@
+A failed sync is tried again. The kernel may have dropped the data and marked its pages
+clean, so the second sync succeeds without writing anything (Rebello et al., ATC 2020).
+
+Profile: crash
+Runs: 60
+Caught by: each message is backed by durable state
+
+diff --git a/internal/store/snapshot.go b/internal/store/snapshot.go
+index a77551f..3ae20a3 100644
+--- a/internal/store/snapshot.go
++++ b/internal/store/snapshot.go
+@@ -108,7 +108,10 @@ func writeSynced(f File, content []byte) error {
+ 	if _, err := f.Write(content); err != nil {
+ 		return err
+ 	}
+-	return f.Sync()
++	if err := f.Sync(); err != nil {
++		return f.Sync()
++	}
++	return nil
+ }
+ 
+ // checkNew tells a directory in which Create has not finished from one that has lost

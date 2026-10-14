@@ -26,12 +26,16 @@ const sectorSize = 512
 
 // disk is a store.FS that knows what a power loss would leave.
 type disk struct {
-	// before runs before each operation and may crash the member.
-	before func(op diskOp, name string)
+	// before runs before each operation. It may crash the member, or return an error
+	// with which the operation fails.
+	before func(op diskOp, name string) error
+	// rand decides what a failed directory sync has made durable.
+	rand *rand.Rand
 	// synced runs when content has become durable, together with the file's name.
 	synced func(name string, added []byte)
 
-	files map[string]*file // what the process sees
+	files  map[string]*file // what the process sees
+	newest *file            // the last one synced under its name
 	// durable is the directory at the last SyncDir, pending the changes since.
 	durable map[string]*file
 	pending []change
@@ -48,6 +52,9 @@ type file struct {
 	name    string
 	content []byte
 	durable int // the length that is certain to survive
+	// syncFailed is set forever by a failed sync. The kernel may have marked the pages
+	// clean, so later syncs succeed without writing them.
+	syncFailed bool
 	// reported is the length that synced has been told about.
 	reported int
 }
@@ -74,14 +81,18 @@ func (d *disk) ReadFile(name string) ([]byte, error) {
 }
 
 func (d *disk) Create(name string) (store.File, error) {
-	d.before(opCreate, name)
+	if err := d.before(opCreate, name); err != nil {
+		return nil, err
+	}
 	f := &file{disk: d, name: name}
 	d.change(f, func(dir map[string]*file) { dir[name] = f })
 	return f, nil
 }
 
 func (d *disk) Rename(from, to string) error {
-	d.before(opRename, from)
+	if err := d.before(opRename, from); err != nil {
+		return err
+	}
 	f, ok := d.files[from]
 	if !ok {
 		return fmt.Errorf("rename %s: %w", from, fs.ErrNotExist)
@@ -96,7 +107,9 @@ func (d *disk) Rename(from, to string) error {
 }
 
 func (d *disk) Remove(name string) error {
-	d.before(opRemove, name)
+	if err := d.before(opRemove, name); err != nil {
+		return err
+	}
 	f := d.files[name]
 	d.change(f, func(dir map[string]*file) {
 		if dir[name] == f {
@@ -107,7 +120,15 @@ func (d *disk) Remove(name string) error {
 }
 
 func (d *disk) SyncDir() error {
-	d.before(opSyncDir, "")
+	if err := d.before(opSyncDir, ""); err != nil {
+		for _, c := range d.pending {
+			if d.rand.IntN(2) == 0 {
+				c.apply(d.durable)
+			}
+		}
+		d.pending = nil
+		return err
+	}
 	for _, c := range d.pending {
 		c.apply(d.durable)
 	}
@@ -126,17 +147,26 @@ func (d *disk) change(f *file, apply func(dir map[string]*file)) {
 func (f *file) Write(p []byte) (int, error) {
 	// A process can stop in the middle of a write, and not only between sectors.
 	half := len(p) * 2 / 5
-	f.disk.before(opWrite, f.name)
+	if err := f.disk.before(opWrite, f.name); err != nil {
+		return 0, err
+	}
 	f.content = append(f.content, p[:half]...)
-	f.disk.before(opFinish, f.name)
+	if err := f.disk.before(opFinish, f.name); err != nil {
+		return half, err
+	}
 	f.content = append(f.content, p[half:]...)
 	return len(p), nil
 }
 
 func (f *file) Sync() error {
-	f.disk.before(opSync, f.name)
-	f.durable = len(f.content)
-	f.report()
+	if err := f.disk.before(opSync, f.name); err != nil {
+		f.syncFailed = true
+		return err
+	}
+	if !f.syncFailed {
+		f.durable = len(f.content)
+		f.report()
+	}
 	return nil
 }
 
@@ -146,6 +176,7 @@ func (f *file) report() {
 	if f.disk.durable[f.name] == f && f.reported < f.durable {
 		added := f.content[f.reported:f.durable]
 		f.reported = f.durable
+		f.disk.newest = f
 		f.disk.synced(f.name, added)
 	}
 }
@@ -163,6 +194,18 @@ func (d *disk) losePower(r *rand.Rand) {
 	}
 }
 
+// damage changes a bit of something that was synced, half of the time in the last
+// batch, where damage is easily mistaken for a torn write.
+func (d *disk) damage(r *rand.Rand) {
+	f := d.newest
+	if names := sortedKeys(d.durable); r.IntN(2) == 0 && len(names) > 0 {
+		f = d.durable[names[r.IntN(len(names))]]
+	}
+	if f != nil && f.durable > 0 {
+		f.content[r.IntN(f.durable)] ^= 1 << r.IntN(8)
+	}
+}
+
 func (f *file) tear(r *rand.Rand) {
 	kept := f.durable
 	for at := f.durable; at < len(f.content); at += sectorSize {
@@ -175,5 +218,5 @@ func (f *file) tear(r *rand.Rand) {
 	}
 	// The file may end anywhere after the last sector that was kept.
 	f.content = f.content[:kept+r.IntN(len(f.content)-kept+1)]
-	f.durable, f.reported = len(f.content), len(f.content)
+	f.durable, f.reported, f.syncFailed = len(f.content), len(f.content), false
 }

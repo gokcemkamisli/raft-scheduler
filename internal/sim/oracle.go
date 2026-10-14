@@ -25,6 +25,7 @@ const (
 	checkMonotonic     = "commitIndex never decreases"
 	checkSameState     = "equal state at equal index"
 	checkAcknowledged  = "an acknowledged command is committed"
+	checkStops         = "a member stops only after a disk fault"
 	checkRecovers      = "the cluster recovers when faults stop"
 )
 
@@ -107,7 +108,7 @@ func (o *oracle) diskEntry(n int, index uint64) (raft.Entry, bool) {
 func (o *oracle) recovered(n *node) {
 	r, err := store.Load(n.disk.certain())
 	if err != nil {
-		o.fail("a member stops only after a disk fault", "member %d started on an unreadable disk: %v", n.id, err)
+		o.fail(checkStops, "member %d started on an unreadable disk: %v", n.id, err)
 	}
 	synced := o.disks[n.number].Batches
 	o.disks[n.number] = r
@@ -355,6 +356,9 @@ func (o *oracle) checkRecovered() {
 	}
 	for _, n := range o.w.nodes {
 		// The last few entries may still be on their way.
+		if n.removed {
+			continue
+		}
 		if !n.up || n.committed+50 < o.healthy {
 			o.fail(checkRecovers, "member %d: up = %t, committed %d of %d", n.id, n.up, n.committed, o.healthy)
 		}

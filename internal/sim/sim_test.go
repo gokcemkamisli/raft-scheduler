@@ -37,9 +37,11 @@ func TestInvariantsHold(t *testing.T) {
 	}
 }
 
+func noCrash(diskOp, string) error { return nil }
+
 func newTestDisk() *disk {
 	d := newDisk()
-	d.before, d.synced = func(diskOp, string) {}, func(string, []byte) {}
+	d.before, d.synced = noCrash, func(string, []byte) {}
 	return d
 }
 

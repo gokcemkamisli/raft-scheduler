@@ -80,6 +80,10 @@ type node struct {
 	turnQueued bool
 	busyUntil  time.Duration
 	suspended  time.Duration // how long its clock has stood still
+	diskFails  bool          // the next disk operation returns an error
+	diskFailed bool          // one has, since the last power loss
+	damaged    bool          // something it had synced has changed
+	removed    bool          // it has stopped for good
 
 	// What the current turn has done so far.
 	sentAppends, savedEntries bool
@@ -105,7 +109,8 @@ func Run(p Plan, trace io.Writer) Result {
 	w.oracle = newOracle(w)
 	for i := range p.Members {
 		n := &node{number: i, id: raft.MemberID(i + 1), disk: newDisk()}
-		n.disk.before = func(op diskOp, name string) { w.beforeDisk(n, op, name) }
+		n.disk.before = func(op diskOp, name string) error { return w.beforeDisk(n, op, name) }
+		n.disk.rand = random(p.Seed, 4, uint64(n.id), 0)
 		n.disk.synced = func(name string, added []byte) { w.oracle.synced(n, name, added) }
 		w.nodes = append(w.nodes, n)
 	}
@@ -141,7 +146,7 @@ func (w *world) start(n *node) {
 			}
 		}
 		if err != nil {
-			w.oracle.fail("a member stops only after a disk fault", "member %d: %v", n.id, err)
+			w.stopAfter(n, err)
 			return
 		}
 		if recovered.Torn {
@@ -210,10 +215,27 @@ func (w *world) turn(n *node) {
 			input()
 		}
 		if err := n.replica.EndTurn(w.clock(n)); err != nil {
-			w.oracle.fail("a member stops only after a disk fault", "member %d: %v", n.id, err)
+			w.stopAfter(n, err)
+			return
 		}
 		w.oracle.observe(n)
 	})
+}
+
+// stopAfter stops a member that has returned an error. After a failed operation it
+// starts again, but damage does not go away.
+func (w *world) stopAfter(n *node, err error) {
+	switch {
+	case errors.Is(err, errDisk):
+		w.cover(DiskFailed)
+		w.stop(n, Fault{Kind: ProcessCrash, For: time.Second})
+	case errors.Is(err, store.ErrDamaged) && n.damaged:
+		w.cover(DamageFound)
+		w.record("removed", n, err.Error())
+		n.removed = true
+	default:
+		w.oracle.fail(checkStops, "member %d: %v", n.id, err)
+	}
 }
 
 // crash unwinds the turn of the running member.
@@ -236,9 +258,17 @@ func (w *world) guard(n *node, code func()) {
 }
 
 func (w *world) stop(n *node, f Fault) {
-	n.up, n.turnQueued, n.inbox, n.busyUntil = false, false, nil, 0
+	n.up, n.turnQueued, n.inbox, n.busyUntil, n.diskFails = false, false, nil, 0, false
 	if f.Kind == PowerLoss {
+		if n.diskFailed {
+			w.cover(PowerLossAfterError)
+			n.diskFailed = false
+		}
 		n.disk.losePower(random(w.plan.Seed, 2, uint64(n.id), n.life))
+	}
+	if f.Kind == Damage {
+		n.damaged = true
+		n.disk.damage(random(w.plan.Seed, 5, uint64(n.id), n.life))
 	}
 	w.record("crash", n, f.Kind)
 	if !slices.ContainsFunc(w.nodes, func(n *node) bool { return n.up }) {
@@ -285,6 +315,10 @@ func (w *world) fire(i int, n *node) {
 			panic(crash{f})
 		}
 		w.stop(n, f)
+	case DiskFails:
+		n.diskFails = true
+	case Damage:
+		w.stop(n, f)
 	case Cut:
 		w.cut(n, f, 1)
 		w.after(f.For, func() { w.cut(n, f, -1) })
@@ -310,8 +344,11 @@ func (w *world) cut(n *node, f Fault, change int) {
 	}
 }
 
-// beforeDisk decides whether a member crashes before a disk operation.
-func (w *world) beforeDisk(n *node, op diskOp, name string) {
+var errDisk = errors.New("input/output error")
+
+// beforeDisk decides whether a member crashes before a disk operation, or whether the
+// operation fails.
+func (w *world) beforeDisk(n *node, op diskOp, name string) error {
 	w.record(string(op), n, name)
 	switch {
 	case !n.up && op == opSync:
@@ -331,6 +368,12 @@ func (w *world) beforeDisk(n *node, op diskOp, name string) {
 		w.reach(n, WrittenNotSynced)
 	}
 	n.busyUntil = max(n.busyUntil, w.now+syncTime)
+	if n.diskFails {
+		n.diskFails, n.diskFailed = false, true
+		w.record("error", n, name)
+		return fmt.Errorf("%s %s: %w", op, name, errDisk)
+	}
+	return nil
 }
 
 // transport is the replica.Transport of one member.

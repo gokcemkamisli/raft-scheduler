@@ -95,13 +95,14 @@ func script(d *disk, h *history) error {
 // crashBefore runs code and stops it before operation n. It reports whether the code
 // got that far.
 func crashBefore(d *disk, n int, code func() error) (crashed bool, err error) {
-	d.before = func(diskOp, string) {
+	d.before = func(diskOp, string) error {
 		if n--; n < 0 {
 			panic(crash{})
 		}
+		return nil
 	}
 	defer func() {
-		d.before = func(diskOp, string) {}
+		d.before = noCrash
 		if r := recover(); r != nil {
 			if _, ok := r.(crash); !ok {
 				panic(r)

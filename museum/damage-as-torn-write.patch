@@ -1,0 +1,20 @@
+Recovery takes a damaged last batch for one that was never synced, and drops it. The
+member forgets what it has acknowledged instead of stopping.
+
+Profile: crash
+Runs: 100
+Caught by: a member recovers everything it has synced
+
+diff --git a/internal/store/sector.go b/internal/store/sector.go
+index 0309a0f..28726e9 100644
+--- a/internal/store/sector.go
++++ b/internal/store/sector.go
+@@ -122,7 +122,7 @@ func checkTorn(rest []byte, number uint64) error {
+ 	count := 0
+ 	for no, sector := range sectors(rest) {
+ 		state, n := decodeSector(sector, number, no)
+-		if state == sectorDamaged || count != 0 && (no >= count || state == sectorValid && n != count) {
++		if count != 0 && (no >= count || state == sectorValid && n != count) {
+ 			return fmt.Errorf("sector %d: %w", no, ErrDamaged)
+ 		}
+ 		if state == sectorValid {
