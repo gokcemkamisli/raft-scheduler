@@ -24,6 +24,7 @@ const (
 	checkQuorum        = "a committed entry is durable on a quorum"
 	checkMonotonic     = "commitIndex never decreases"
 	checkSameState     = "equal state at equal index"
+	checkRead          = "a read sees every command committed before it began"
 	checkAcknowledged  = "an acknowledged command is committed"
 	checkStops         = "a member stops only after a disk fault"
 	checkRecovers      = "the cluster recovers when faults stop"

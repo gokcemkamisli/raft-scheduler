@@ -47,6 +47,8 @@ const (
 	AllDown             Situation = "all members are down"
 	SnapshotInstalled   Situation = "a follower installs a snapshot"
 	OldSnapshot         Situation = "a snapshot arrives that ends before the log begins"
+	ReadAnswered        Situation = "a read is answered"
+	ReadRefused         Situation = "a deposed leader leaves a read open"
 	DiskFailed          Situation = "a member stops because its disk failed"
 	PowerLossAfterError Situation = "power loss after an earlier disk failure"
 	DamageFound         Situation = "a member finds damage and stops for good"
@@ -57,6 +59,6 @@ func Situations() []Situation {
 	return append([]Situation{
 		LeaderElected, LeaderAtRisk, TornBatch, OldTermOnMajority, OldTermOverwritten, ConflictOverwritten, TwoLeaders,
 		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected, AllDown,
-		SnapshotInstalled, OldSnapshot, DiskFailed, PowerLossAfterError, DamageFound,
+		SnapshotInstalled, OldSnapshot, ReadAnswered, ReadRefused, DiskFailed, PowerLossAfterError, DamageFound,
 	}, crashPoints...)
 }

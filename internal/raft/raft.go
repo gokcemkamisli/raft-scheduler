@@ -91,6 +91,7 @@ func (r *Raft) Status() Status {
 		CurrentTerm: r.hardState.CurrentTerm,
 		BaseIndex:   r.log.base(),
 		CommitIndex: r.commitIndex,
+		LastApplied: r.lastApplied,
 		LastIndex:   r.log.last().Index,
 	}
 	if r.hasLeader() {

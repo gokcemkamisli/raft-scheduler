@@ -124,6 +124,7 @@ func Run(p Plan, trace io.Writer) Result {
 		}
 	}
 	w.after(clientInterval, func() { w.runClient(&client{}) })
+	w.after(clientInterval, w.runReader)
 
 	for w.oracle.violation == nil && len(w.events) > 0 && w.events[0].at <= p.End {
 		e := heap.Pop(&w.events).(event) //nolint:errcheck // the queue holds nothing else
@@ -507,6 +508,32 @@ func (w *world) runClient(c *client) {
 		w.wake(n)
 	}
 	w.after(clientInterval, func() { w.runClient(c) })
+}
+
+// runReader asks every member, because a deposed leader is the one that may answer with
+// an old state.
+func (w *world) runReader() {
+	for _, n := range w.nodes {
+		if !n.up {
+			continue
+		}
+		n.inbox = append(n.inbox, func() {
+			began, committed := n.raft.Status().Role == raft.Leader, w.oracle.committedIndex()
+			n.replica.Read(func(err error) {
+				applied := n.raft.Status().LastApplied
+				switch {
+				case err == nil && applied < committed:
+					w.oracle.fail(checkRead, "member %d has applied %d, committed was %d", n.id, applied, committed)
+				case err == nil:
+					w.reach(n, ReadAnswered)
+				case began:
+					w.cover(ReadRefused)
+				}
+			})
+		})
+		w.wake(n)
+	}
+	w.after(clientInterval, w.runReader)
 }
 
 // register is a state machine that stores the last command. Its digest covers all.

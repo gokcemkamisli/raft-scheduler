@@ -207,6 +207,7 @@ type Status struct {
 	Leader      MemberID // heard from recently, or 0
 	BaseIndex   uint64   // The log holds the entries after it.
 	CommitIndex uint64
+	LastApplied uint64
 	LastIndex   uint64
 }
 
