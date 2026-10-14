@@ -1,0 +1,20 @@
+A follower takes over the commitIndex of every message. An old message then takes back
+what the member already knows to be committed.
+
+Profile: partition
+Runs: 10
+Caught by: commitIndex never decreases
+
+diff --git a/internal/raft/replication.go b/internal/raft/replication.go
+index 2847bfc..c4f9977 100644
+--- a/internal/raft/replication.go
++++ b/internal/raft/replication.go
+@@ -157,7 +157,7 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
+ 
+ 	r.appendMissing(b.Entries)
+ 	verified := b.PrevLogIndex + uint64(len(b.Entries))
+-	r.commitIndex = max(r.commitIndex, min(b.LeaderCommit, verified))
++	r.commitIndex = min(b.LeaderCommit, verified)
+ 	r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: verified, PrevLogIndex: b.PrevLogIndex, Round: b.Round})
+ }
+ 

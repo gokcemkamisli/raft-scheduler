@@ -1,0 +1,22 @@
+Only the last command of a session is recognized as a duplicate. A copy that comes after a
+later command runs again, although the client has long moved on.
+
+Profile: partition
+Runs: 10
+Caught by: a command runs once, and before the later ones of its client
+
+diff --git a/internal/session/session.go b/internal/session/session.go
+index 031beb2..62bef14 100644
+--- a/internal/session/session.go
++++ b/internal/session/session.go
+@@ -108,9 +108,7 @@ func (s *Sessions) Apply(index uint64, request []byte) []byte {
+ 		return Answer{Status: Done, Session: id}.encode()
+ 	case kind != kindCommand:
+ 		panic(fmt.Sprintf("session: entry %d has a request of unknown kind %d", index, kind))
+-	case seq == 0 || seq < previous.seq:
+-		return Answer{Status: Superseded, Session: id}.encode()
+-	case seq > previous.seq:
++	case seq != previous.seq:
+ 		previous = last{seq, s.service.Apply(index, command)}
+ 		s.open[id] = previous
+ 	}

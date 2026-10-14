@@ -1122,9 +1122,9 @@ before.
 | Success sent before entries are durable | send check | 1 |
 | Late refusal of an old term taken for a log conflict | no panic. Only until milestone 2: since then it costs a needless snapshot and breaks nothing, so a unit test guards it | 1 |
 | Read confirmed by an answer to an older message | a read sees every command committed before it began | 2 |
-| Late duplicate with an older `seq` is executed | linearizability | 2 |
+| Late duplicate with an older `seq` is executed | a command runs once | 2 |
 | Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
-| Session table missing from the snapshot | state equality; linearizability | 2 |
+| Session table missing from the snapshot | a session lives until it is closed; equal state | 2 |
 | Failed sync tried again | send check | 2 |
 | Damaged last batch taken for a torn write | a member recovers everything it has synced | 2 |
 | Older snapshot installed over newer state | `commitIndex` never decreases | 2 |

@@ -1,0 +1,24 @@
+The snapshot holds the state of the service but not the sessions. A member that starts from
+it no longer knows what has run and answers clients differently from the others.
+
+Profile: crash
+Runs: 20
+Caught by: a session lives until it is closed
+Caught by: equal state at equal index
+Caught by: a command runs once, and before the later ones of its client
+
+diff --git a/internal/session/session.go b/internal/session/session.go
+index 031beb2..4284c11 100644
+--- a/internal/session/session.go
++++ b/internal/session/session.go
+@@ -120,8 +120,8 @@ func (s *Sessions) Apply(index uint64, request []byte) []byte {
+ // Snapshot returns the sessions and the state of the service. A member that starts from a
+ // snapshot must know what has run, or it would run a repeated command again.
+ func (s *Sessions) Snapshot() []byte {
+-	b := binary.BigEndian.AppendUint64(nil, uint64(len(s.open)))
+-	for _, id := range slices.Sorted(maps.Keys(s.open)) {
++	b := binary.BigEndian.AppendUint64(nil, 0)
++	for _, id := range slices.Sorted(maps.Keys(s.open))[:0] {
+ 		l := s.open[id]
+ 		b = binary.BigEndian.AppendUint64(b, id)
+ 		b = binary.BigEndian.AppendUint64(b, l.seq)
