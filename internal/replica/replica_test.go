@@ -133,6 +133,19 @@ func TestFollowerRefusesProposals(t *testing.T) {
 	}
 }
 
+func TestDeposedLeaderAnswersOpenProposals(t *testing.T) {
+	r, _ := newReplica(t)
+	lead(t, r)
+	var got error
+	r.Propose([]byte("x"), func(_ []byte, err error) { got = err })
+	endTurn(t, r, 2*time.Second)
+	r.Receive(2*time.Second, raft.Message{From: 3, To: 1, Term: 2, Body: raft.StaleTerm{}})
+	endTurn(t, r, 2*time.Second)
+	if !errors.Is(got, ErrUnknown) {
+		t.Errorf("proposal of a deposed leader answered with %v, want ErrUnknown", got)
+	}
+}
+
 // Another command can be committed at the index of a proposal in the very turn in
 // which the leader is deposed. The proposal must not get that command's result.
 func TestDeposedLeaderDoesNotConfirmAnotherCommand(t *testing.T) {

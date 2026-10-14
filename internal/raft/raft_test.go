@@ -136,6 +136,11 @@ func TestVoteRequiresUpToDateLog(t *testing.T) {
 			if got := bodies[RequestVoteReply](sent)[0].VoteGranted; got != tc.granted {
 				t.Errorf("granted = %t, want %t", got, tc.granted)
 			}
+			r.Step(0, Message{From: 2, To: 1, Term: 6, Body: PreVote{LastLogIndex: tc.index, LastLogTerm: tc.term}})
+			sent, _ = drain(r)
+			if got := bodies[PreVoteReply](sent)[0].VoteGranted; got != tc.granted {
+				t.Errorf("pre-vote granted = %t, want %t", got, tc.granted)
+			}
 		})
 	}
 }
@@ -195,7 +200,8 @@ func TestLeaderWithoutQuorumStepsDown(t *testing.T) {
 	r := newMember(1, 3, HardState{})
 	elect(t, r)
 	start := r.now
-	r.Step(start+electionTimeout/2, Message{From: 3, To: 1, Term: 1, Body: AppendEntriesReply{Success: true, MatchIndex: 1, PrevLogIndex: 1}})
+	// A follower that rejects entries follows this leader too.
+	r.Step(start+electionTimeout/2, Message{From: 3, To: 1, Term: 1, Body: AppendEntriesReply{PrevLogIndex: 2, ConflictIndex: 2}})
 	r.Tick(start + electionTimeout)
 	if r.role != Leader {
 		t.Fatalf("role = %v although a quorum answered recently, want leader", r.role)
@@ -207,6 +213,63 @@ func TestLeaderWithoutQuorumStepsDown(t *testing.T) {
 }
 
 // Figure 8: an entry of an earlier term on a majority may still be overwritten.
+func TestReplyOfAnOldTermCountsForNothing(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 1}, command(2, 1, "a"))
+	r.Tick(longSilence)
+	r.Step(longSilence, Message{From: 2, To: 1, Term: 2, Body: PreVoteReply{VoteGranted: true}})
+	drain(r)
+	r.Step(longSilence, Message{From: 2, To: 1, Term: 1, Body: RequestVoteReply{VoteGranted: true}})
+	if r.role != Candidate {
+		t.Fatalf("role = %v after a vote of term 1, want candidate of term 2", r.role)
+	}
+	r.Step(longSilence, Message{From: 2, To: 1, Term: 2, Body: RequestVoteReply{VoteGranted: true}})
+	drain(r)
+	r.Step(longSilence, Message{From: 2, To: 1, Term: 1, Body: AppendEntriesReply{Success: true, MatchIndex: 3}})
+	if r.role != Leader || r.commitIndex != 1 {
+		t.Errorf("role = %v, commitIndex = %d after a success of term 1; want leader, 1", r.role, r.commitIndex)
+	}
+}
+
+// A member waits a full timeout after it has helped a candidate or heard from a
+// leader, even from one whose entries do not fit yet.
+func TestElectionTimerStartsAgain(t *testing.T) {
+	for _, body := range []Body{RequestVote{LastLogIndex: 1}, AppendEntries{PrevLogIndex: 7, PrevLogTerm: 1}} {
+		r := newMember(1, 3, HardState{})
+		now := r.electionDeadline - 1
+		r.Step(now, Message{From: 2, To: 1, Term: 1, Body: body})
+		if r.electionDeadline < now+electionTimeout {
+			t.Errorf("after %T the election starts in %v, want at least %v", body, r.electionDeadline-now, electionTimeout)
+		}
+	}
+}
+
+func TestElectionTimeoutsDiffer(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	first := r.electionDeadline
+	r.resetElectionDeadline()
+	if r.electionDeadline == first {
+		t.Errorf("two timeouts of %v in a row: members would campaign together forever", first)
+	}
+}
+
+func TestHeartbeatResumesSendingAfterLoss(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	r.MaxAppendBytes = 1
+	elect(t, r)
+	for range 3 * maxUnanswered {
+		r.Propose([]byte("x"))
+	}
+	sent, _ := drain(r)
+	if got := len(bodies[AppendEntries](sent)); got > 2*maxUnanswered {
+		t.Fatalf("%d messages to 2 silent followers, want at most %d each", got, maxUnanswered)
+	}
+	r.Tick(r.heartbeatDeadline)
+	sent, _ = drain(r)
+	if got := len(bodies[AppendEntries](sent)); got <= 2 {
+		t.Errorf("%d messages after a heartbeat, want new entries too", got)
+	}
+}
+
 func TestOldTermEntryIsNotCommittedByCounting(t *testing.T) {
 	r := newMember(1, 3, HardState{CurrentTerm: 3}, command(2, 2, "old"))
 	elect(t, r) // appends the no-op of term 4 at index 3
