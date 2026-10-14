@@ -7,13 +7,14 @@ type Situation string
 // Crash points. A run counts one only if a member crashes there.
 const (
 	AppendSentNotSynced  Situation = "leader has sent entries it has not synced"
+	HalfWritten          Situation = "batch written in part"
 	WrittenNotSynced     Situation = "batch written, not synced"
 	VoteSyncedNotSent    Situation = "vote synced, not sent"
 	EntriesSyncedNotSent Situation = "entries synced, answer not sent"
 	Recovering           Situation = "recovering the log"
 )
 
-var crashPoints = []Situation{AppendSentNotSynced, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, Recovering}
+var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, Recovering}
 
 // Situations that count whenever they occur.
 const (
@@ -30,13 +31,13 @@ const (
 	OutcomeUnknown      Situation = "a deposed leader has waiting proposals"
 	PreVoteRefused      Situation = "a pre-vote is refused because of a live leader"
 	OldTermMessage      Situation = "a message of an old term arrives"
-	CaughtUp            Situation = "a rejection moves nextIndex back"
+	EntriesRejected     Situation = "a follower rejects entries that do not fit its log"
 )
 
 // Situations returns every situation a campaign must reach.
 func Situations() []Situation {
 	return append([]Situation{
 		LeaderElected, LeaderAtRisk, TornBatch, OldTermOnMajority, OldTermOverwritten, ConflictOverwritten, TwoLeaders,
-		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, CaughtUp,
+		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected,
 	}, crashPoints...)
 }

@@ -76,13 +76,14 @@ func TestPowerLossOnlyTakesWhatIsNotSynced(t *testing.T) {
 			t.Fatalf("seed %d: synced data is gone: %v", seed, err)
 		}
 		state := name
-		for at := sectorSize; at < len(content); at += sectorSize {
+		for at := sectorSize; at+sectorSize <= len(content); at += sectorSize {
 			state += string('0' + content[at])
 		}
 		seen[state] = true
 	}
-	// Each name with: nothing, a hole, one sector, both; and lost sectors cut or zero.
-	for _, state := range []string{"a", "b", "a2", "a03", "a23", "a00", "a20", "b2", "b23"} {
+	// Under each name: nothing, an empty sector, the second without the first, the first
+	// alone, and both.
+	for _, state := range []string{"a", "a0", "a03", "a2", "a23", "b", "b0", "b03", "b2", "b23"} {
 		if !seen[state] {
 			t.Errorf("state %q never occurred in %v", state, sortedKeys(seen))
 		}

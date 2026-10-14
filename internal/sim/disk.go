@@ -15,6 +15,7 @@ type diskOp string
 const (
 	opCreate  diskOp = "create"
 	opWrite   diskOp = "write"
+	opFinish  diskOp = "write the rest"
 	opSync    diskOp = "sync"
 	opRename  diskOp = "rename"
 	opSyncDir diskOp = "syncdir"
@@ -61,11 +62,15 @@ func (d *disk) Create(name string) (store.File, error) {
 
 func (d *disk) Rename(from, to string) error {
 	d.before(opRename, from)
+	f, ok := d.files[from]
+	if !ok {
+		return fmt.Errorf("rename %s: %w", from, fs.ErrNotExist)
+	}
+	f.name = to
+	// The change concerns this file, not whatever has the name after a crash.
 	d.change(func(dir map[string]*file) {
-		if f, ok := dir[from]; ok {
-			dir[to] = f
-			delete(dir, from)
-		}
+		dir[to] = f
+		delete(dir, from)
 	})
 	return nil
 }
@@ -82,8 +87,12 @@ func (d *disk) change(apply func(dir map[string]*file)) {
 }
 
 func (f *file) Write(p []byte) (int, error) {
+	// A process can stop in the middle of a write, and not only between sectors.
+	half := len(p) * 2 / 5
 	f.disk.before(opWrite, f.name)
-	f.content = append(f.content, p...)
+	f.content = append(f.content, p[:half]...)
+	f.disk.before(opFinish, f.name)
+	f.content = append(f.content, p[half:]...)
 	return len(p), nil
 }
 
@@ -111,15 +120,14 @@ func (d *disk) losePower(r *rand.Rand) {
 func (f *file) tear(r *rand.Rand) {
 	kept := f.durable
 	for at := f.durable; at < len(f.content); at += sectorSize {
+		end := min(at+sectorSize, len(f.content))
 		if r.IntN(2) == 0 {
-			clear(f.content[at : at+sectorSize])
+			clear(f.content[at:end])
 		} else {
-			kept = at + sectorSize
+			kept = end
 		}
 	}
-	// The file size may or may not have grown over the lost sectors at the end.
-	if r.IntN(2) == 0 {
-		f.content = f.content[:kept]
-	}
+	// The file may end anywhere after the last sector that was kept.
+	f.content = f.content[:kept+r.IntN(len(f.content)-kept+1)]
 	f.durable = len(f.content)
 }

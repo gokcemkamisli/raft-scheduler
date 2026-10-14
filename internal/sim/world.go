@@ -115,7 +115,7 @@ func Run(p Plan, trace io.Writer) Result {
 			w.after(f.At, func() { w.fire(i, w.nodes[f.Node]) })
 		}
 	}
-	w.after(clientInterval, func() { w.runClient(0, 0, 0) })
+	w.after(clientInterval, func() { w.runClient(&client{}) })
 
 	for w.oracle.violation == nil && len(w.events) > 0 && w.events[0].at <= p.End {
 		e := heap.Pop(&w.events).(event) //nolint:errcheck // the queue holds nothing else
@@ -153,12 +153,15 @@ func (w *world) start(n *node) {
 
 // genesis is the snapshot from which every member starts.
 func (w *world) genesis() raft.Snapshot {
-	s := raft.Snapshot{LastIncludedIndex: 1}
+	s := raft.Snapshot{LastIncludedIndex: firstIndex - 1}
 	for i := range w.plan.Members {
 		s.Configuration.Members = append(s.Configuration.Members, raft.Member{ID: raft.MemberID(i + 1)})
 	}
 	return s
 }
+
+// firstIndex is the first index after the genesis snapshot.
+const firstIndex = 2
 
 // clock returns the time on a member's own clock.
 func (w *world) clock(n *node) time.Duration {
@@ -224,7 +227,7 @@ func (w *world) guard(n *node, code func()) {
 }
 
 func (w *world) stop(n *node, f Fault) {
-	n.up, n.turnQueued, n.inbox = false, false, nil
+	n.up, n.turnQueued, n.inbox, n.busyUntil = false, false, nil, 0
 	if f.Kind == PowerLoss {
 		n.disk.losePower(random(w.plan.Seed, 2, uint64(n.id), n.life))
 	}
@@ -257,12 +260,12 @@ func (w *world) fire(i int, n *node) {
 		return
 	}
 	w.fired[i] = true
+	if !n.up && w.running != n {
+		return // Already down.
+	}
 	w.record("fault", n, f)
 	switch f.Kind {
 	case ProcessCrash, PowerLoss:
-		if !n.up && w.running != n {
-			return // already down
-		}
 		if slices.Contains(crashPoints, f.When) {
 			w.cover(f.When)
 		}
@@ -297,8 +300,10 @@ func (w *world) beforeDisk(n *node, op diskOp, name string) {
 	switch {
 	case !n.up:
 		w.reach(n, Recovering)
-	case n.sentAppends:
+	case op == opWrite && n.sentAppends:
 		w.reach(n, AppendSentNotSynced)
+	case op == opFinish:
+		w.reach(n, HalfWritten)
 	case op == opSync:
 		w.reach(n, WrittenNotSynced)
 	}
@@ -315,7 +320,10 @@ func (t transport) Send(m raft.Message) {
 	w, n := t.w, t.n
 	switch b := m.Body.(type) {
 	case raft.AppendEntries:
-		n.sentAppends = n.sentAppends || len(b.Entries) > 0
+		if len(b.Entries) > 0 {
+			_, synced := w.oracle.diskEntry(n.number, b.Entries[len(b.Entries)-1].Index)
+			n.sentAppends = n.sentAppends || !synced
+		}
 	case raft.RequestVoteReply:
 		if b.VoteGranted {
 			if n.votedInTerms++; n.votedInTerms == 2 {
@@ -327,11 +335,7 @@ func (t transport) Send(m raft.Message) {
 		if b.Success && n.savedEntries {
 			w.reach(n, EntriesSyncedNotSent)
 		}
-	case raft.PreVoteReply:
-		if !b.VoteGranted && n.raft.Status().Leader != 0 {
-			w.cover(PreVoteRefused)
-		}
-	case raft.PreVote, raft.RequestVote, raft.StaleTerm:
+	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.StaleTerm:
 	}
 	w.oracle.sending(n, m)
 	w.record("send", n, m)
@@ -367,8 +371,11 @@ func (w *world) deliver(m raft.Message, delay time.Duration) {
 			if m.Term < before.CurrentTerm {
 				w.cover(OldTermMessage)
 			}
-			if b, ok := m.Body.(raft.AppendEntriesReply); ok && !b.Success && before.Role == raft.Leader && m.Term == before.CurrentTerm {
-				w.cover(CaughtUp)
+			if _, ok := m.Body.(raft.PreVote); ok && m.Term > before.CurrentTerm && before.Leader != 0 {
+				w.cover(PreVoteRefused)
+			}
+			if b, ok := m.Body.(raft.AppendEntriesReply); ok && !b.Success {
+				w.cover(EntriesRejected)
 			}
 			to.replica.Receive(w.clock(to), m)
 		})
@@ -376,20 +383,29 @@ func (w *world) deliver(m raft.Message, delay time.Duration) {
 	})
 }
 
-// runClient proposes a new command and queues the next one. It moves to another
-// member when the current one has not acknowledged anything for a while.
-func (w *world) runClient(number, target int, lastAck time.Duration) {
-	command := fmt.Sprintf("command %d", number)
-	n := w.nodes[target]
-	if w.now-lastAck > 300*time.Millisecond {
-		target = (target + 1) % len(w.nodes)
+// client proposes commands to one member, and moves on to the next when it has not
+// had an acknowledgement for a while.
+type client struct {
+	number   int // of the next command
+	target   int
+	patience time.Duration // when to try the next member
+}
+
+const clientPatience = 300 * time.Millisecond
+
+func (w *world) runClient(c *client) {
+	if w.now >= c.patience {
+		c.target = (c.target + 1) % len(w.nodes)
+		c.patience = w.now + clientPatience
 	}
-	if n.up {
+	command := fmt.Sprintf("command %d", c.number)
+	c.number++
+	if n := w.nodes[c.target]; n.up {
 		n.inbox = append(n.inbox, func() {
 			n.replica.Propose([]byte(command), func(_ []byte, err error) {
 				switch err {
 				case nil:
-					lastAck = w.now
+					c.patience = w.now + clientPatience
 					w.record("acknowledge", n, command)
 					w.oracle.acknowledged(command)
 				case replica.ErrUnknown:
@@ -399,7 +415,7 @@ func (w *world) runClient(number, target int, lastAck time.Duration) {
 		})
 		w.wake(n)
 	}
-	w.after(clientInterval, func() { w.runClient(number+1, target, lastAck) })
+	w.after(clientInterval, func() { w.runClient(c) })
 }
 
 // register is a state machine that stores the last command. Its digest covers all.

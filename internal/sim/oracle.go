@@ -10,8 +10,6 @@ import (
 )
 
 const (
-	firstIndex = 2 // after the genesis snapshot
-
 	checkOneLeader     = "one leader per term"
 	checkBackedByDisk  = "each message is backed by durable state"
 	checkLogMatching   = "same index and term, same entry and predecessor"
@@ -174,8 +172,16 @@ func (o *oracle) sending(n *node, m raft.Message) {
 		backed = votedFor(n.id)
 		o.leads(n, m.Term)
 	case raft.AppendEntriesReply:
-		_, hasLast := o.diskEntry(n.number, b.MatchIndex)
-		backed = backed && (!b.Success || hs.CurrentTerm > m.Term || b.MatchIndex < firstIndex || hasLast)
+		have, ok := o.diskEntry(n.number, b.MatchIndex)
+		if backed && b.Success && hs.CurrentTerm == m.Term && b.MatchIndex >= firstIndex {
+			backed = ok
+			// Having some entry there is not enough. It must be the leader's.
+			leader := o.w.nodes[m.To-1]
+			if s := leader.last; ok && leader.up && s.Role == raft.Leader && s.CurrentTerm == m.Term {
+				want, _ := leader.raft.Entry(b.MatchIndex)
+				backed = have.Term == want.Term
+			}
+		}
 	}
 	if !backed {
 		o.fail(checkBackedByDisk, "member %d sends %T %+v in term %d with %+v and %d entries on disk", n.id, m.Body, m.Body, m.Term, hs, len(disk.Entries))

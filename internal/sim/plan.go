@@ -56,7 +56,8 @@ type Fault struct {
 	// Skip ignores that many occurrences of the situation.
 	Skip int `json:"skip,omitempty"`
 
-	// For Cut: the other ends, and which directions are blocked.
+	// For Cut: the other ends, and which directions are blocked. The member itself may
+	// be among them, which changes nothing.
 	Peers    []int `json:"peers,omitempty"`
 	Inbound  bool  `json:"inbound,omitempty"`
 	Outbound bool  `json:"outbound,omitempty"`
@@ -132,12 +133,14 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 }
 
 func randomCrash(r *rand.Rand, p *Plan) Fault {
-	f := Fault{Kind: ProcessCrash, At: during(r, p), For: between(r, 50*time.Millisecond, 3*time.Second), Node: r.IntN(p.Members)}
+	f := Fault{Kind: ProcessCrash, At: during(r, p), For: between(r, 50*time.Millisecond, 3*time.Second)}
 	if r.IntN(2) == 0 {
 		f.Kind = PowerLoss
 	}
 	if r.IntN(4) > 0 {
 		f.When, f.Skip = crashPoints[r.IntN(len(crashPoints))], r.IntN(4)
+	} else {
+		f.Node = r.IntN(p.Members)
 	}
 	return f
 }
