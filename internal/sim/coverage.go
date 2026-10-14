@@ -11,13 +11,14 @@ const (
 	WrittenNotSynced     Situation = "batch written, not synced"
 	VoteSyncedNotSent    Situation = "vote synced, not sent"
 	EntriesSyncedNotSent Situation = "entries synced, answer not sent"
-	// Recovery replaces the log by a copy.
+	SegmentNotDurable    Situation = "new segment synced, its name not"
+	// Recovery replaces the snapshot and the last segment by copies.
 	CopyNotSynced  Situation = "recovery: copy written, not synced"
 	CopyNotRenamed Situation = "recovery: copy synced, not renamed"
 	CopyNotDurable Situation = "recovery: copy renamed, directory not synced"
 )
 
-var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, CopyNotSynced, CopyNotRenamed, CopyNotDurable}
+var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, SegmentNotDurable, CopyNotSynced, CopyNotRenamed, CopyNotDurable}
 
 // Situations that count whenever they occur.
 const (

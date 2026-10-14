@@ -16,6 +16,7 @@ type Plan struct {
 
 	Members        int           `json:"members"`
 	MaxAppendBytes int           `json:"maxAppendBytes"`
+	SegmentBytes   int           `json:"segmentBytes"`
 	MaxDelay       time.Duration `json:"maxDelay"`
 	// Loss, Duplicates and Late are chances per thousand messages. A late one can arrive
 	// several elections after it was sent.
@@ -129,6 +130,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 		Seed: seed, Profile: profile,
 		Members:        3 + 2*r.IntN(2),
 		MaxAppendBytes: []int{0, 100, 1 << 20}[r.IntN(3)],
+		SegmentBytes:   []int{1, 40_000, 1 << 20}[r.IntN(3)],
 		MaxDelay:       between(r, 2*time.Millisecond, 80*time.Millisecond),
 		Loss:           r.IntN(60),
 		Duplicates:     r.IntN(60),

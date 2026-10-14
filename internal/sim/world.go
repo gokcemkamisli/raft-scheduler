@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"container/heap"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -20,6 +21,7 @@ import (
 const (
 	tickInterval   = 10 * time.Millisecond
 	clientInterval = 30 * time.Millisecond
+	chunkBytes     = 1000 // of a snapshot
 	// syncTime keeps a member busy after a turn, so that inputs pile up.
 	syncTime = 2 * time.Millisecond
 )
@@ -104,7 +106,7 @@ func Run(p Plan, trace io.Writer) Result {
 	for i := range p.Members {
 		n := &node{number: i, id: raft.MemberID(i + 1), disk: newDisk()}
 		n.disk.before = func(op diskOp, name string) { w.beforeDisk(n, op, name) }
-		n.disk.synced = func(added []byte) { w.oracle.synced(n, added) }
+		n.disk.synced = func(name string, added []byte) { w.oracle.synced(n, name, added) }
 		w.nodes = append(w.nodes, n)
 	}
 	for _, n := range w.nodes {
@@ -131,7 +133,13 @@ func Run(p Plan, trace io.Writer) Result {
 func (w *world) start(n *node) {
 	n.life++
 	w.guard(n, func() {
-		log, recovered, err := store.OpenLog(n.disk)
+		o := store.Options{SegmentBytes: w.plan.SegmentBytes, ChunkBytes: chunkBytes}
+		log, recovered, err := store.Open(n.disk, o)
+		if errors.Is(err, store.ErrNew) {
+			if err = store.Create(n.disk, o, w.genesis(), nil); err == nil {
+				log, recovered, err = store.Open(n.disk, o)
+			}
+		}
 		if err != nil {
 			w.oracle.fail("a member stops only after a disk fault", "member %d: %v", n.id, err)
 			return
@@ -142,7 +150,7 @@ func (w *world) start(n *node) {
 		n.raft = raft.New(raft.Options{
 			ID: n.id, Timing: timing, MaxAppendBytes: w.plan.MaxAppendBytes,
 			Rand: random(w.plan.Seed, 1, uint64(n.id), n.life),
-		}, raft.State{HardState: recovered.HardState, Snapshot: w.genesis(), Entries: recovered.Entries}, w.clock(n))
+		}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, w.clock(n))
 		n.machine = &register{}
 		n.replica = replica.New(n.raft, log, transport{w, n}, machine{w, n})
 		n.up = true
@@ -313,6 +321,8 @@ func (w *world) beforeDisk(n *node, op diskOp, name string) {
 	case !n.up && op == opSyncDir:
 		w.reach(n, CopyNotDurable)
 	case !n.up:
+	case op == opSyncDir:
+		w.reach(n, SegmentNotDurable)
 	case op == opWrite && n.sentAppends:
 		w.reach(n, AppendSentNotSynced)
 	case op == opFinish:

@@ -3,8 +3,6 @@ package store
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -13,55 +11,6 @@ import (
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
-
-func entry(index, term uint64, data string) raft.Entry {
-	return raft.Entry{Index: index, Term: term, Data: []byte(data)}
-}
-
-func mustOpen(t *testing.T, dir Dir) (*Log, Recovered) {
-	t.Helper()
-	l, r, err := OpenLog(dir)
-	if err != nil {
-		t.Fatalf("OpenLog: %v", err)
-	}
-	return l, r
-}
-
-func mustAppend(t *testing.T, l *Log, hs raft.HardState, entries ...raft.Entry) {
-	t.Helper()
-	if err := l.Append(hs, entries); err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-}
-
-func TestLogRecoversWhatWasAppended(t *testing.T) {
-	dir := Dir(t.TempDir())
-	l, r := mustOpen(t, dir)
-	if diff := cmp.Diff(Recovered{}, r); diff != "" {
-		t.Errorf("new log (-want +got):\n%s", diff)
-	}
-	large := string(bytes.Repeat([]byte("x"), 3*4096))
-	mustAppend(t, l, raft.HardState{CurrentTerm: 1}, entry(2, 1, "a"), entry(3, 1, large), entry(4, 1, "lost"))
-	mustAppend(t, l, raft.HardState{CurrentTerm: 2, VotedFor: 3})
-	mustAppend(t, l, raft.HardState{CurrentTerm: 2, VotedFor: 3}, entry(4, 2, "b"))
-
-	want := Recovered{
-		Batches:   3,
-		HardState: raft.HardState{CurrentTerm: 2, VotedFor: 3},
-		Entries:   []raft.Entry{entry(2, 1, "a"), entry(3, 1, large), entry(4, 2, "b")},
-	}
-	for range 2 { // The second time from the copy that the first one made.
-		l, r = mustOpen(t, dir)
-		if diff := cmp.Diff(want, r); diff != "" {
-			t.Errorf("recovered (-want +got):\n%s", diff)
-		}
-	}
-	mustAppend(t, l, raft.HardState{CurrentTerm: 3}, entry(5, 3, "c"))
-	_, r = mustOpen(t, dir)
-	if got := r.Entries[len(r.Entries)-1]; !cmp.Equal(got, entry(5, 3, "c")) {
-		t.Errorf("last entry = %v, want the one appended after recovery", got)
-	}
-}
 
 // twoBatches returns a file with two batches, the second one of two pages, and the
 // size of the first.
@@ -123,18 +72,6 @@ func TestLostSectorBeforeALaterBatchIsDamage(t *testing.T) {
 	file = append(file, make([]byte, sectorSize)...)
 	if _, _, err := decodeBatches(file, 1); !errors.Is(err, ErrDamaged) {
 		t.Errorf("with an empty sector behind it: error = %v, want ErrDamaged", err)
-	}
-}
-
-func TestDamagedLogIsNotOpened(t *testing.T) {
-	dir := t.TempDir()
-	file, _ := twoBatches()
-	file[100] ^= 1
-	if err := os.WriteFile(filepath.Join(dir, logName), file, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := OpenLog(Dir(dir)); !errors.Is(err, ErrDamaged) {
-		t.Errorf("OpenLog = %v, want ErrDamaged", err)
 	}
 }
 

@@ -600,9 +600,8 @@ marked clean, and the call would succeed without writing.
 The snapshot file is a sequence of batches in the sector format. The first ones
 hold the encoded state in chunks. The last one is the **trailer**:
 
-- member: `clusterID`, `memberID`, `currentTerm`, `votedFor`, `logStart`
+- member: `clusterID`, `memberID`, `logStart`
 - Raft: `lastIncludedIndex`, `lastIncludedTerm`, the configuration at that index
-- length and checksum of the state
 
 The state contains sessions with their stored results, workflows, tasks, leases
 with their tokens, ready queues and limits. A file without a valid trailer is not
@@ -615,15 +614,16 @@ configuration would later count votes in a cluster that no longer exists.
 needs: the one that holds the first entry still in the log, or the current one if the
 log is empty. It is fixed when a save begins. The current segment is never deleted,
 even if it holds no entries, because it may hold the newest vote. Older segments are
-garbage, even if a crash brings some of them back. Recovery replays all batches from
+garbage, even if a crash brings some of them back. `currentTerm` and `votedFor` are not in
+the snapshot: they are in every batch, and every segment starts with one. If a crash took
+the first batch of a new segment, recovery writes an empty batch in its place. Recovery replays all batches from
 `logStart` in order, including replaced entries, and only then drops what lies below
 the log's first index.
 
 **Saving.** The state is encoded in memory at one applied index. Each turn then
 writes one chunk to `snapshot.tmp` and syncs it, so the loop keeps running. After
 the trailer: rename over `snapshot`, sync the directory, and only then delete old
-segments. `currentTerm` and `votedFor` in the file may be old by then; the batches
-from `logStart` on are newer and win. An installation abandons a save in progress.
+segments. An installation abandons a save in progress.
 
 **Installing.** A snapshot whose `lastIncludedIndex` is **not above `commitIndex`**
 is ignored and answered as already installed. This is checked for every chunk,

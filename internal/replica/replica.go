@@ -35,7 +35,7 @@ type StateMachine interface {
 // Propose for every input that is waiting, then EndTurn.
 type Replica struct {
 	raft      *raft.Raft
-	log       *store.Log
+	store     *store.Store
 	transport Transport
 	machine   StateMachine
 	waiting   []proposal // in log order, all of the same term
@@ -47,9 +47,9 @@ type proposal struct {
 }
 
 // New returns a replica. The raft member must have been created from the state that
-// was recovered with log.
-func New(r *raft.Raft, log *store.Log, t Transport, m StateMachine) *Replica {
-	return &Replica{raft: r, log: log, transport: t, machine: m}
+// was recovered with s.
+func New(r *raft.Raft, s *store.Store, t Transport, m StateMachine) *Replica {
+	return &Replica{raft: r, store: s, transport: t, machine: m}
 }
 
 // Receive processes a message from another member.
@@ -92,7 +92,7 @@ func (r *Replica) handle(out raft.Output) error {
 		r.transport.Send(m)
 	}
 	if out.MustPersist {
-		if err := r.log.Append(out.HardState, out.Entries); err != nil {
+		if err := r.store.Append(out.HardState, out.Entries); err != nil {
 			return err
 		}
 		r.raft.Persisted()

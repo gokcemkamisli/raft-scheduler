@@ -56,17 +56,22 @@ func (r *recorder) Apply(_ uint64, command []byte) []byte {
 func newReplica(t *testing.T) (*Replica, *recorder) {
 	t.Helper()
 	rec := &recorder{FS: store.Dir(t.TempDir())}
-	log, _, err := store.OpenLog(rec)
+	snapshot := raft.Snapshot{
+		LastIncludedIndex: 1,
+		Configuration:     raft.Configuration{Members: []raft.Member{{ID: 1}, {ID: 2}, {ID: 3}}},
+	}
+	options := store.Options{SegmentBytes: 1 << 20, ChunkBytes: 1 << 20}
+	if err := store.Create(rec, options, snapshot, nil); err != nil {
+		t.Fatal(err)
+	}
+	log, _, err := store.Open(rec, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	core := raft.New(raft.Options{
 		ID: 1, Timing: raft.Timing{ElectionTimeout: time.Second, HeartbeatInterval: time.Second / 10},
 		MaxAppendBytes: 1 << 20, Rand: rand.New(rand.NewPCG(1, 1)),
-	}, raft.State{Snapshot: raft.Snapshot{
-		LastIncludedIndex: 1,
-		Configuration:     raft.Configuration{Members: []raft.Member{{ID: 1}, {ID: 2}, {ID: 3}}},
-	}}, 0)
+	}, raft.State{Snapshot: snapshot}, 0)
 	rec.events = nil
 	return New(core, log, rec, rec), rec
 }

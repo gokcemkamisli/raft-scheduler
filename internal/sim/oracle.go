@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"hash/fnv"
+	"strings"
 	"time"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
@@ -96,33 +97,33 @@ func (o *oracle) committedIndex() uint64 { return firstIndex + uint64(len(o.comm
 // diskEntry returns an entry that is durable on a member.
 func (o *oracle) diskEntry(n int, index uint64) (raft.Entry, bool) {
 	entries := o.disks[n].Entries
-	if index < firstIndex || index >= firstIndex+uint64(len(entries)) {
+	if len(entries) == 0 || index < entries[0].Index || index >= entries[0].Index+uint64(len(entries)) {
 		return raft.Entry{}, false
 	}
-	return entries[index-firstIndex], true
+	return entries[index-entries[0].Index], true
 }
 
 // recovered notes what is on a member's disk after it has started.
 func (o *oracle) recovered(n *node) {
-	f := n.disk.durable["log"]
-	synced := o.disks[n.number].Batches
-	o.disks[n.number] = store.Recovered{}
-	if _, err := o.disks[n.number].Replay(f.content[:f.durable]); err != nil {
-		o.fail("a member stops only after a disk fault", "member %d started on an unreadable log: %v", n.id, err)
+	r, err := store.Load(n.disk.certain())
+	if err != nil {
+		o.fail("a member stops only after a disk fault", "member %d started on an unreadable disk: %v", n.id, err)
 	}
-	if have := o.disks[n.number].Batches; have < synced {
+	synced := o.disks[n.number].Batches
+	o.disks[n.number] = r
+	if have := r.Batches; have < synced {
 		o.fail(checkKeepsSynced, "member %d has %d batches, had synced %d", n.id, have, synced)
 	}
 }
 
 // synced notes the batch that a member has just made durable.
-func (o *oracle) synced(n *node, added []byte) {
-	if !n.up {
-		return // Recovery writes a copy; see recovered.
+func (o *oracle) synced(n *node, name string, added []byte) {
+	if !n.up || !strings.HasPrefix(name, "log-") {
+		return // Recovery writes copies; see recovered.
 	}
 	disk := &o.disks[n.number]
 	batch := store.Recovered{Batches: disk.Batches}
-	if _, err := batch.Replay(added); err != nil {
+	if _, _, err := batch.Replay(added); err != nil {
 		o.fail("a member writes complete batches", "member %d: %v", n.id, err)
 		return
 	}
@@ -131,7 +132,7 @@ func (o *oracle) synced(n *node, added []byte) {
 		o.overwrites(n, batch.Entries[0].Index)
 	}
 	before := disk.HardState
-	if _, err := disk.Replay(added); err != nil {
+	if _, _, err := disk.Replay(added); err != nil {
 		o.fail("a member writes complete batches", "member %d: %v", n.id, err)
 		return
 	}
