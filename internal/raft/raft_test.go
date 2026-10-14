@@ -1,0 +1,319 @@
+package raft
+
+import (
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+const (
+	electionTimeout = time.Second
+	// longSilence is longer than any election timeout.
+	longSilence = 2 * electionTimeout
+)
+
+// newMember returns a member of a cluster with voters 1 to n. Its log starts
+// after a snapshot at index 1.
+func newMember(id MemberID, n int, hs HardState, entries ...Entry) *Raft {
+	var c Configuration
+	for i := range n {
+		c.Members = append(c.Members, Member{ID: MemberID(i + 1)})
+	}
+	return New(Options{
+		ID:             id,
+		Timing:         Timing{ElectionTimeout: electionTimeout, HeartbeatInterval: electionTimeout / 10},
+		MaxAppendBytes: 1 << 20,
+		Rand:           rand.New(rand.NewPCG(uint64(id), 0)),
+	}, State{HardState: hs, Snapshot: Snapshot{LastIncludedIndex: 1, Configuration: c}, Entries: entries}, 0)
+}
+
+// drain handles every output and returns the messages in the order they left.
+func drain(r *Raft) (sent []Message, committed []Entry) {
+	for {
+		out, ok := r.Output()
+		if !ok {
+			return sent, committed
+		}
+		sent = append(sent, out.Appends...)
+		if out.MustPersist {
+			r.Persisted()
+		}
+		sent = append(sent, out.Messages...)
+		committed = append(committed, out.Committed...)
+	}
+}
+
+// elect makes r the leader of the next term with a vote from member 2.
+func elect(t *testing.T, r *Raft) {
+	t.Helper()
+	now := r.now + longSilence
+	r.Tick(now)
+	drain(r)
+	r.Step(now, Message{From: 2, To: r.ID, Term: r.hardState.CurrentTerm + 1, Body: PreVoteReply{VoteGranted: true}})
+	drain(r)
+	r.Step(now, Message{From: 2, To: r.ID, Term: r.hardState.CurrentTerm, Body: RequestVoteReply{VoteGranted: true}})
+	if r.role != Leader {
+		t.Fatalf("role = %v after a quorum of votes, want leader", r.role)
+	}
+	drain(r)
+}
+
+func bodies[B Body](messages []Message) []B {
+	var found []B
+	for _, m := range messages {
+		if b, ok := m.Body.(B); ok {
+			found = append(found, b)
+		}
+	}
+	return found
+}
+
+func command(index, term uint64, data string) Entry {
+	return Entry{Index: index, Term: term, Data: []byte(data)}
+}
+
+func TestVoteIsHeldBackUntilItIsDurable(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	r.Step(0, Message{From: 2, To: 1, Term: 5, Body: RequestVote{LastLogIndex: 1}})
+	out, _ := r.Output()
+	if want := (HardState{CurrentTerm: 5, VotedFor: 2}); !out.MustPersist || out.HardState != want {
+		t.Errorf("output persists %v (%t), want %v", out.HardState, out.MustPersist, want)
+	}
+	if len(out.Appends) != 0 {
+		t.Errorf("%d messages may leave before the sync, want none", len(out.Appends))
+	}
+	if votes := bodies[RequestVoteReply](out.Messages); len(votes) != 1 || !votes[0].VoteGranted {
+		t.Errorf("votes after the sync = %v, want one granted", votes)
+	}
+}
+
+func TestOneVotePerTerm(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 5, VotedFor: 2})
+	for _, tc := range []struct {
+		from    MemberID
+		granted bool
+	}{{3, false}, {2, true}} {
+		r.Step(0, Message{From: tc.from, To: 1, Term: 5, Body: RequestVote{LastLogIndex: 1}})
+		sent, _ := drain(r)
+		if got := bodies[RequestVoteReply](sent)[0].VoteGranted; got != tc.granted {
+			t.Errorf("vote for %d granted = %t, want %t", tc.from, got, tc.granted)
+		}
+	}
+}
+
+func TestVotesInTwoTermsKeepTheirTerms(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	r.Step(0, Message{From: 2, To: 1, Term: 5, Body: RequestVote{LastLogIndex: 1}})
+	r.Step(0, Message{From: 3, To: 1, Term: 6, Body: RequestVote{LastLogIndex: 1}})
+	sent, _ := drain(r)
+	want := []Message{
+		{From: 1, To: 2, Term: 5, Body: RequestVoteReply{VoteGranted: true}},
+		{From: 1, To: 3, Term: 6, Body: RequestVoteReply{VoteGranted: true}},
+	}
+	if diff := cmp.Diff(want, sent); diff != "" {
+		t.Errorf("replies (-want +got):\n%s", diff)
+	}
+}
+
+func TestVoteRequiresUpToDateLog(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		index, term uint64
+		granted     bool
+	}{
+		{"older term, longer log", 9, 2, false},
+		{"same term, shorter log", 2, 3, false},
+		{"same log", 3, 3, true},
+		{"newer term, shorter log", 2, 4, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newMember(1, 3, HardState{CurrentTerm: 3}, command(2, 2, "a"), command(3, 3, "b"))
+			r.Step(0, Message{From: 2, To: 1, Term: 5, Body: RequestVote{LastLogIndex: tc.index, LastLogTerm: tc.term}})
+			sent, _ := drain(r)
+			if got := bodies[RequestVoteReply](sent)[0].VoteGranted; got != tc.granted {
+				t.Errorf("granted = %t, want %t", got, tc.granted)
+			}
+		})
+	}
+}
+
+func TestCandidateCountsItsOwnVoteOnlyWhenDurable(t *testing.T) {
+	r := newMember(1, 1, HardState{})
+	r.Tick(longSilence)
+	if r.role != Candidate {
+		t.Fatalf("role = %v, want candidate", r.role)
+	}
+	out, _ := r.Output()
+	if r.role != Candidate || !out.MustPersist {
+		t.Fatalf("role = %v before the sync, want candidate with a vote to persist", r.role)
+	}
+	r.Persisted()
+	if r.role != Leader {
+		t.Errorf("role = %v after the sync, want leader", r.role)
+	}
+}
+
+func TestPreVoteChangesNoTerm(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 3})
+	r.Tick(longSilence)
+	sent, _ := drain(r)
+	if got := len(bodies[PreVote](sent)); got != 2 || r.hardState.CurrentTerm != 3 {
+		t.Errorf("sent %d pre-votes in term %d, want 2 in term 3", got, r.hardState.CurrentTerm)
+	}
+
+	other := newMember(2, 3, HardState{CurrentTerm: 3})
+	other.Step(0, sent[0])
+	if other.hardState.CurrentTerm != 3 {
+		t.Errorf("receiver moved to term %d, want 3", other.hardState.CurrentTerm)
+	}
+}
+
+func TestMemberWithLeaderRefusesCandidates(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 3})
+	r.Step(0, Message{From: 2, To: 1, Term: 3, Body: AppendEntries{PrevLogIndex: 1}})
+	drain(r)
+
+	r.Step(electionTimeout/2, Message{From: 3, To: 1, Term: 4, Body: PreVote{LastLogIndex: 1}})
+	r.Step(electionTimeout/2, Message{From: 3, To: 1, Term: 9, Body: RequestVote{LastLogIndex: 1}})
+	sent, _ := drain(r)
+	want := []Message{{From: 1, To: 3, Term: 3, Body: PreVoteReply{}}}
+	if diff := cmp.Diff(want, sent); diff != "" {
+		t.Errorf("answers while the leader is alive (-want +got):\n%s", diff)
+	}
+
+	r.Step(electionTimeout, Message{From: 3, To: 1, Term: 9, Body: RequestVote{LastLogIndex: 1}})
+	sent, _ = drain(r)
+	if votes := bodies[RequestVoteReply](sent); len(votes) != 1 || !votes[0].VoteGranted {
+		t.Errorf("votes after the leader fell silent = %v, want one granted", votes)
+	}
+}
+
+func TestLeaderWithoutQuorumStepsDown(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	elect(t, r)
+	start := r.now
+	r.Step(start+electionTimeout/2, Message{From: 3, To: 1, Term: 1, Body: AppendEntriesReply{Success: true, MatchIndex: 1, PrevLogIndex: 1}})
+	r.Tick(start + electionTimeout)
+	if r.role != Leader {
+		t.Fatalf("role = %v although a quorum answered recently, want leader", r.role)
+	}
+	r.Tick(start + electionTimeout*3/2)
+	if r.role != Follower || r.hardState.VotedFor != 1 {
+		t.Errorf("role = %v, votedFor = %d; want follower that keeps its vote", r.role, r.hardState.VotedFor)
+	}
+}
+
+// Figure 8: an entry of an earlier term on a majority may still be overwritten.
+func TestOldTermEntryIsNotCommittedByCounting(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 3}, command(2, 2, "old"))
+	elect(t, r) // appends the no-op of term 4 at index 3
+	r.Step(r.now, Message{From: 2, To: 1, Term: 4, Body: AppendEntriesReply{Success: true, MatchIndex: 2, PrevLogIndex: 1}})
+	if r.commitIndex != 1 {
+		t.Fatalf("commitIndex = %d with only an old entry on a majority, want 1", r.commitIndex)
+	}
+	r.Step(r.now, Message{From: 2, To: 1, Term: 4, Body: AppendEntriesReply{Success: true, MatchIndex: 3, PrevLogIndex: 2}})
+	if r.commitIndex != 3 {
+		t.Errorf("commitIndex = %d with an entry of this term on a majority, want 3", r.commitIndex)
+	}
+}
+
+func TestLeaderCountsItsOwnCopyOnlyWhenDurable(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	elect(t, r)
+	index, term, _ := r.Propose([]byte("x"))
+	r.Output()
+	r.Step(r.now, Message{From: 2, To: 1, Term: term, Body: AppendEntriesReply{Success: true, MatchIndex: index}})
+	if r.commitIndex >= index {
+		t.Fatalf("committed entry %d with one durable copy of three", index)
+	}
+	r.Persisted()
+	if r.commitIndex != index {
+		t.Errorf("commitIndex = %d with two durable copies, want %d", r.commitIndex, index)
+	}
+}
+
+func TestOldDuplicateRemovesNothing(t *testing.T) {
+	first, second := command(2, 1, "a"), command(3, 1, "b")
+	r := newMember(1, 3, HardState{CurrentTerm: 1})
+	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 1, Entries: []Entry{first, second}, LeaderCommit: 3}})
+	drain(r)
+
+	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 1, Entries: []Entry{first}, LeaderCommit: 2}})
+	out, _ := r.Output()
+	if out.MustPersist || r.log.last().Index != 3 || r.commitIndex != 3 {
+		t.Errorf("after a duplicate: persists = %t, last = %d, commitIndex = %d; want false, 3, 3",
+			out.MustPersist, r.log.last().Index, r.commitIndex)
+	}
+}
+
+func TestCommitIndexStaysWithinVerifiedPrefix(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 3}, command(2, 1, "a"), command(3, 2, "divergent"))
+	r.Step(0, Message{From: 2, To: 1, Term: 3, Body: AppendEntries{PrevLogIndex: 2, PrevLogTerm: 1, LeaderCommit: 3}})
+	if r.commitIndex != 2 {
+		t.Errorf("commitIndex = %d, want 2: entry 3 was not verified", r.commitIndex)
+	}
+}
+
+func TestFollowerConvergesToTheLeadersLog(t *testing.T) {
+	leaderLog := []Entry{command(2, 1, "a"), command(3, 4, "b"), command(4, 4, "c"), command(5, 6, "d")}
+	for _, tc := range []struct {
+		name string
+		log  []Entry
+	}{
+		{"empty", nil},
+		{"missing the end", leaderLog[:2]},
+		{"extra entries of one term", []Entry{command(2, 1, "a"), command(3, 2, "x"), command(4, 2, "y"), command(5, 2, "z"), command(6, 2, "w")}},
+		{"extra entries of a term the leader knows", []Entry{command(2, 1, "a"), command(3, 4, "b"), command(4, 4, "c"), command(5, 4, "x"), command(6, 5, "y")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leader := newMember(1, 3, HardState{CurrentTerm: 6}, leaderLog...)
+			follower := newMember(3, 3, HardState{CurrentTerm: 6}, tc.log...)
+			elect(t, leader)
+			leader.now += leader.Timing.HeartbeatInterval
+			leader.Tick(leader.now)
+			for range 10 {
+				sent, _ := drain(leader)
+				for _, m := range sent {
+					follower.Step(leader.now, m)
+				}
+				sent, _ = drain(follower)
+				for _, m := range sent {
+					leader.Step(leader.now, m)
+				}
+			}
+			if diff := cmp.Diff(leader.log.entries, follower.log.entries); diff != "" {
+				t.Errorf("logs differ (-leader +follower):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestTruncationRestoresTheConfiguration(t *testing.T) {
+	newer := Configuration{Members: []Member{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4, Address: "d:1", Learner: true}}}
+	r := newMember(1, 3, HardState{CurrentTerm: 1}, Entry{Index: 2, Term: 1, Kind: EntryConfiguration, Data: newer.Encode()})
+	if diff := cmp.Diff(newer, r.Configuration()); diff != "" {
+		t.Fatalf("configuration after append (-want +got):\n%s", diff)
+	}
+	r.Step(0, Message{From: 2, To: 1, Term: 2, Body: AppendEntries{PrevLogIndex: 1, Entries: []Entry{command(2, 2, "x")}}})
+	if got := len(r.Configuration().Members); got != 3 {
+		t.Errorf("%d members after truncation, want 3", got)
+	}
+}
+
+func TestQuorumIgnoresLearners(t *testing.T) {
+	c := Configuration{Members: []Member{{ID: 1}, {ID: 2}, {ID: 3, Learner: true}, {ID: 4, Learner: true}}}
+	for _, tc := range []struct {
+		have []MemberID
+		want bool
+	}{{[]MemberID{1, 2}, true}, {[]MemberID{1, 3, 4}, false}, {nil, false}} {
+		if got := c.HasQuorum(func(id MemberID) bool { return slices.Contains(tc.have, id) }); got != tc.want {
+			t.Errorf("HasQuorum(%v) = %t, want %t", tc.have, got, tc.want)
+		}
+	}
+	if (Configuration{}).HasQuorum(func(MemberID) bool { return true }) {
+		t.Error("an empty configuration has a quorum")
+	}
+}

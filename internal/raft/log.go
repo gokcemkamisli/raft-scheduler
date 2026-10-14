@@ -1,0 +1,108 @@
+package raft
+
+import "fmt"
+
+// raftLog is the log after the snapshot, in memory.
+type raftLog struct {
+	// entries[0] stands for the last entry of the snapshot. Only its index and
+	// term are meaningful.
+	entries []Entry
+
+	// configurations holds the configuration of the snapshot, followed by every
+	// one in the log. The last one is in effect as soon as it is appended (§6).
+	configurations []configurationAt
+
+	// unsaved is the first index that has not been handed out for writing.
+	unsaved uint64
+}
+
+type configurationAt struct {
+	index uint64
+	Configuration
+}
+
+func newLog(s State) *raftLog {
+	base := Entry{Index: s.Snapshot.LastIncludedIndex, Term: s.Snapshot.LastIncludedTerm}
+	l := &raftLog{
+		entries:        []Entry{base},
+		configurations: []configurationAt{{base.Index, s.Snapshot.Configuration}},
+	}
+	for _, e := range s.Entries {
+		l.append(e)
+	}
+	l.unsaved = l.last().Index + 1
+	return l
+}
+
+func (l *raftLog) base() uint64 { return l.entries[0].Index }
+func (l *raftLog) last() Entry  { return l.entries[len(l.entries)-1] }
+
+func (l *raftLog) configuration() Configuration {
+	return l.configurations[len(l.configurations)-1].Configuration
+}
+
+// at returns the entry at index, or false if the log does not hold it. For the
+// base only index and term are meaningful.
+func (l *raftLog) at(index uint64) (Entry, bool) {
+	if index < l.base() || index > l.last().Index {
+		return Entry{}, false
+	}
+	return l.entries[index-l.base()], true
+}
+
+// between returns the entries from first to last, but stops after the entry with
+// which their data exceeds maxBytes. It returns at least one entry if first <= last.
+func (l *raftLog) between(first, last uint64, maxBytes int) []Entry {
+	end, size := first, 0
+	for end <= last && size <= maxBytes {
+		size += len(l.entries[end-l.base()].Data) + 1
+		end++
+	}
+	lo, hi := first-l.base(), end-l.base()
+	return l.entries[lo:hi:hi]
+}
+
+func (l *raftLog) append(e Entry) {
+	if e.Index != l.last().Index+1 {
+		panic(fmt.Sprintf("raft: append of entry %d after %d", e.Index, l.last().Index))
+	}
+	if e.Kind == EntryConfiguration {
+		c, err := DecodeConfiguration(e.Data)
+		if err != nil {
+			panic(fmt.Sprintf("raft: entry %d: %v", e.Index, err))
+		}
+		l.configurations = append(l.configurations, configurationAt{e.Index, c})
+	}
+	l.entries = append(l.entries, e)
+}
+
+// truncate removes the entries from index on. A configuration among them stops
+// being in effect.
+func (l *raftLog) truncate(index uint64) {
+	// Entries handed out earlier share the old array, so it must not be reused.
+	n := index - l.base()
+	l.entries = l.entries[:n:n]
+	for l.configurations[len(l.configurations)-1].index >= index {
+		l.configurations = l.configurations[:len(l.configurations)-1]
+	}
+	l.unsaved = min(l.unsaved, index)
+}
+
+// firstIndexOf returns the first index in the log with the same term as the entry
+// at index.
+func (l *raftLog) firstIndexOf(term, index uint64) uint64 {
+	for index > l.base()+1 && l.entries[index-1-l.base()].Term == term {
+		index--
+	}
+	return index
+}
+
+// lastIndexOf returns the last index with the given term, or 0.
+func (l *raftLog) lastIndexOf(term uint64) uint64 {
+	for i := len(l.entries) - 1; i >= 0 && l.entries[i].Term >= term; i-- {
+		if l.entries[i].Term == term {
+			return l.entries[i].Index
+		}
+	}
+	return 0
+}
