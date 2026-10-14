@@ -3,7 +3,7 @@ section 5.4.2, Figure 8). A member with a newer last term can still win and over
 
 Profile: figure8
 Runs: 600
-Caught by: a new leader has every committed entry
+Caught by: a new leader has every entry committed in earlier terms
 
 diff --git a/internal/raft/replication.go b/internal/raft/replication.go
 index 8c34f74..4250a35 100644

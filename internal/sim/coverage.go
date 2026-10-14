@@ -11,14 +11,17 @@ const (
 	WrittenNotSynced     Situation = "batch written, not synced"
 	VoteSyncedNotSent    Situation = "vote synced, not sent"
 	EntriesSyncedNotSent Situation = "entries synced, answer not sent"
-	Recovering           Situation = "recovering the log"
+	// Recovery replaces the log by a copy.
+	CopyNotSynced  Situation = "recovery: copy written, not synced"
+	CopyNotRenamed Situation = "recovery: copy synced, not renamed"
+	CopyNotDurable Situation = "recovery: copy renamed, directory not synced"
 )
 
-var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, Recovering}
+var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced, VoteSyncedNotSent, EntriesSyncedNotSent, CopyNotSynced, CopyNotRenamed, CopyNotDurable}
 
 // Situations that count whenever they occur.
 const (
-	LeaderElected       Situation = "a leader is elected, its entries are on a majority"
+	LeaderElected       Situation = "a leader is elected, no old entry is on a minority"
 	LeaderAtRisk        Situation = "a leader is elected with an old entry on a minority"
 	TornBatch           Situation = "a torn batch is discarded"
 	OldTermOnMajority   Situation = "Figure 8: a later leader brings an old entry to a majority, but none of its own"
@@ -28,16 +31,17 @@ const (
 	SplitVote           Situation = "several candidates, no leader in the term"
 	VotesInTwoTerms     Situation = "one turn grants votes in two terms"
 	QuorumLost          Situation = "a leader without a quorum steps down"
-	OutcomeUnknown      Situation = "a deposed leader has waiting proposals"
-	PreVoteRefused      Situation = "a pre-vote is refused because of a live leader"
+	OutcomeUnknown      Situation = "a deposed leader leaves a proposal open"
+	PreVoteRefused      Situation = "a pre-vote is refused while a leader is alive"
 	OldTermMessage      Situation = "a message of an old term arrives"
 	EntriesRejected     Situation = "a follower rejects entries that do not fit its log"
+	AllDown             Situation = "all members are down"
 )
 
 // Situations returns every situation a campaign must reach.
 func Situations() []Situation {
 	return append([]Situation{
 		LeaderElected, LeaderAtRisk, TornBatch, OldTermOnMajority, OldTermOverwritten, ConflictOverwritten, TwoLeaders,
-		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected,
+		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected, AllDown,
 	}, crashPoints...)
 }

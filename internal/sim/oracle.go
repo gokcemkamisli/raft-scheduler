@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"hash/fnv"
+	"time"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
@@ -11,9 +12,12 @@ import (
 
 const (
 	checkOneLeader     = "one leader per term"
+	checkElected       = "a leader has a quorum of durable votes"
+	checkOneVote       = "a member votes once per term"
+	checkKeepsSynced   = "a member recovers everything it has synced"
 	checkBackedByDisk  = "each message is backed by durable state"
 	checkLogMatching   = "same index and term, same entry and predecessor"
-	checkCompleteness  = "a new leader has every committed entry"
+	checkCompleteness  = "a new leader has every entry committed in earlier terms"
 	checkAppendOnly    = "a leader keeps its own entries"
 	checkSameCommitted = "the same entry is committed everywhere"
 	checkQuorum        = "a committed entry is durable on a quorum"
@@ -35,16 +39,23 @@ type oracle struct {
 	leaders map[uint64]raft.MemberID
 	// candidates counts the members that asked for votes in a term.
 	candidates map[uint64]map[raft.MemberID]bool
-	committed  []raft.Entry // from firstIndex on
+	committed  []committedEntry // from firstIndex on
 	commands   map[string]bool
 	digests    map[uint64]uint64
 	// onMajority holds uncommitted entries of old terms that were on a majority.
 	onMajority map[uint64]uint64
 	reigns     map[uint64]reign
-	healthy    uint64 // highest index acknowledged after the faults stopped
+	// The last acknowledgement, and what was committed by then.
+	lastAcknowledged time.Duration
+	healthy          uint64
 }
 
 type position struct{ index, term uint64 }
+
+type committedEntry struct {
+	raft.Entry
+	in uint64 // the term of the leader that committed it
+}
 
 type seenEntry struct {
 	entry    raft.Entry
@@ -55,6 +66,7 @@ type seenEntry struct {
 type reign struct {
 	lastOldIndex uint64 // last entry before its no-op
 	atRisk       bool   // that entry was not on a majority yet
+	spread       bool   // it has reached one since
 }
 
 func newOracle(w *world) *oracle {
@@ -93,9 +105,13 @@ func (o *oracle) diskEntry(n int, index uint64) (raft.Entry, bool) {
 // recovered notes what is on a member's disk after it has started.
 func (o *oracle) recovered(n *node) {
 	f := n.disk.durable["log"]
+	synced := o.disks[n.number].Batches
 	o.disks[n.number] = store.Recovered{}
 	if _, err := o.disks[n.number].Replay(f.content[:f.durable]); err != nil {
 		o.fail("a member stops only after a disk fault", "member %d started on an unreadable log: %v", n.id, err)
+	}
+	if have := o.disks[n.number].Batches; have < synced {
+		o.fail(checkKeepsSynced, "member %d has %d batches, had synced %d", n.id, have, synced)
 	}
 }
 
@@ -114,9 +130,14 @@ func (o *oracle) synced(n *node, added []byte) {
 	if len(batch.Entries) > 0 {
 		o.overwrites(n, batch.Entries[0].Index)
 	}
+	before := disk.HardState
 	if _, err := disk.Replay(added); err != nil {
 		o.fail("a member writes complete batches", "member %d: %v", n.id, err)
 		return
+	}
+	if hs := disk.HardState; hs.CurrentTerm < before.CurrentTerm ||
+		hs.CurrentTerm == before.CurrentTerm && before.VotedFor != 0 && hs.VotedFor != before.VotedFor {
+		o.fail(checkOneVote, "member %d replaces %+v by %+v", n.id, before, hs)
 	}
 	for _, e := range batch.Entries {
 		prev, _ := o.diskEntry(n.number, e.Index-1)
@@ -224,7 +245,20 @@ func (o *oracle) observe(n *node) {
 }
 
 func (o *oracle) elected(n *node, now raft.Status) {
+	// A voter that has moved on to a later term may have voted before. Its disk no
+	// longer tells.
+	if !n.raft.Configuration().HasQuorum(func(id raft.MemberID) bool {
+		hs := o.disks[id-1].HardState
+		return hs.CurrentTerm > now.CurrentTerm || hs == raft.HardState{CurrentTerm: now.CurrentTerm, VotedFor: n.id}
+	}) {
+		o.fail(checkElected, "member %d leads term %d", n.id, now.CurrentTerm)
+	}
 	for _, e := range o.committed {
+		// A candidate can sleep on its votes and find out late that it was elected, when a
+		// later term has already committed entries. It cannot commit anything.
+		if e.in >= now.CurrentTerm {
+			break
+		}
 		if have, _ := n.raft.Entry(e.Index); have.Term != e.Term {
 			o.fail(checkCompleteness, "leader %d of term %d has term %d at index %d, committed was term %d", n.id, now.CurrentTerm, have.Term, e.Index, e.Term)
 			return
@@ -255,9 +289,11 @@ func (o *oracle) elected(n *node, now raft.Status) {
 func (o *oracle) lookForFigure8(n *node, now raft.Status) {
 	r := o.reigns[now.CurrentTerm]
 	old, _ := n.raft.Entry(r.lastOldIndex)
-	if !r.atRisk || !o.onQuorum(n, position{old.Index, old.Term}) || o.onQuorum(n, position{old.Index + 1, now.CurrentTerm}) {
+	if !r.atRisk || r.spread || !o.onQuorum(n, position{old.Index, old.Term}) || o.onQuorum(n, position{old.Index + 1, now.CurrentTerm}) {
 		return
 	}
+	r.spread = true
+	o.reigns[now.CurrentTerm] = r
 	o.onMajority[old.Index] = old.Term
 	o.w.reach(n, OldTermOnMajority)
 }
@@ -271,7 +307,8 @@ func (o *oracle) onQuorum(n *node, p position) bool {
 
 // commits checks the entries that a member has newly committed.
 func (o *oracle) commits(n *node) {
-	commitIndex := n.raft.Status().CommitIndex
+	now := n.raft.Status()
+	commitIndex := now.CommitIndex
 	if commitIndex < n.committed {
 		o.fail(checkMonotonic, "member %d went from %d to %d", n.id, n.committed, commitIndex)
 	}
@@ -280,14 +317,14 @@ func (o *oracle) commits(n *node) {
 		e, _ := n.raft.Entry(n.committed)
 		if n.committed <= o.committedIndex() {
 			if c := o.committed[n.committed-firstIndex]; c.Term != e.Term || !bytes.Equal(c.Data, e.Data) {
-				o.fail(checkSameCommitted, "member %d has %v, committed was %v", n.id, e, c)
+				o.fail(checkSameCommitted, "member %d has %v, committed was %v", n.id, e, c.Entry)
 			}
 			continue
 		}
 		if !o.onQuorum(n, position{e.Index, e.Term}) {
 			o.fail(checkQuorum, "member %d commits %v", n.id, e)
 		}
-		o.committed = append(o.committed, e)
+		o.committed = append(o.committed, committedEntry{e, now.CurrentTerm})
 		o.commands[string(e.Data)] = true
 	}
 }
@@ -304,9 +341,7 @@ func (o *oracle) acknowledged(command string) {
 	if !o.commands[command] {
 		o.fail(checkAcknowledged, "%q was acknowledged", command)
 	}
-	if o.w.now > o.w.plan.FaultsEnd {
-		o.healthy = o.committedIndex()
-	}
+	o.lastAcknowledged, o.healthy = o.w.now, o.committedIndex()
 }
 
 // checkRecovered runs at the end, long after the last fault.
@@ -314,8 +349,8 @@ func (o *oracle) checkRecovered() {
 	if o.violation != nil {
 		return
 	}
-	if o.healthy == 0 {
-		o.fail(checkRecovers, "no command was acknowledged after %v", o.w.plan.FaultsEnd)
+	if o.lastAcknowledged < o.w.plan.End-2*time.Second {
+		o.fail(checkRecovers, "the last command was acknowledged at %v", o.lastAcknowledged)
 	}
 	for _, n := range o.w.nodes {
 		// The last few entries may still be on their way.

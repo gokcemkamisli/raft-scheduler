@@ -80,6 +80,7 @@ func Shrink(p Plan, check string) Plan {
 	for _, simplify := range []func(*Plan){
 		func(p *Plan) { p.Loss = 0 },
 		func(p *Plan) { p.Duplicates = 0 },
+		func(p *Plan) { p.Late = 0 },
 	} {
 		simpler := p
 		if simplify(&simpler); fails(simpler) {

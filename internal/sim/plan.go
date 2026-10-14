@@ -17,9 +17,11 @@ type Plan struct {
 	Members        int           `json:"members"`
 	MaxAppendBytes int           `json:"maxAppendBytes"`
 	MaxDelay       time.Duration `json:"maxDelay"`
-	// Loss and Duplicates are chances per thousand messages.
+	// Loss, Duplicates and Late are chances per thousand messages. A late one can arrive
+	// several elections after it was sent.
 	Loss       int `json:"loss"`
 	Duplicates int `json:"duplicates"`
+	Late       int `json:"late"`
 	// ClockRates holds the speed of each member's clock in thousandths.
 	ClockRates []int64 `json:"clockRates"`
 
@@ -41,6 +43,8 @@ const (
 	Cut FaultKind = "cut"
 	// Stall delays the member's next turn.
 	Stall FaultKind = "stall"
+	// Suspend is a stall during which the member's clock stands still too.
+	Suspend FaultKind = "suspend"
 )
 
 // Fault happens once: at the time At, or if When is set, when a member first
@@ -68,6 +72,12 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 	"crash": func(r *rand.Rand, p *Plan) {
 		for range 4 + r.IntN(8) {
 			p.Faults = append(p.Faults, randomCrash(r, p))
+		}
+		if r.IntN(3) == 0 { // The power fails for the whole cluster.
+			at := during(r, p)
+			for n := range p.Members {
+				p.Faults = append(p.Faults, Fault{Kind: PowerLoss, At: at, For: between(r, time.Second, 3*time.Second), Node: n})
+			}
 		}
 	},
 	"partition": func(r *rand.Rand, p *Plan) {
@@ -98,7 +108,7 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 				})
 			}
 			crash := randomCrash(r, p)
-			crash.At, crash.For, crash.When, crash.Skip = 0, 3*time.Second, OldTermOnMajority, r.IntN(4)
+			crash.At, crash.For, crash.When, crash.Skip = 0, 3*time.Second, OldTermOnMajority, 0
 			// A member that sleeps through elections finds several candidates at once.
 			p.Faults = append(p.Faults, crash, randomStall(r, p))
 		}
@@ -122,6 +132,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 		MaxDelay:       between(r, 2*time.Millisecond, 80*time.Millisecond),
 		Loss:           r.IntN(60),
 		Duplicates:     r.IntN(60),
+		Late:           r.IntN(100),
 		FaultsEnd:      12 * time.Second,
 		End:            24 * time.Second,
 	}
@@ -154,7 +165,8 @@ func randomCut(r *rand.Rand, p *Plan) Fault {
 }
 
 func randomStall(r *rand.Rand, p *Plan) Fault {
-	return Fault{Kind: Stall, At: during(r, p), For: between(r, 100*time.Millisecond, 3*time.Second), Node: r.IntN(p.Members)}
+	kind := []FaultKind{Stall, Suspend}[r.IntN(2)]
+	return Fault{Kind: kind, At: during(r, p), For: between(r, 100*time.Millisecond, 3*time.Second), Node: r.IntN(p.Members)}
 }
 
 func during(r *rand.Rand, p *Plan) time.Duration { return between(r, 0, p.FaultsEnd) }

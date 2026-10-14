@@ -77,10 +77,11 @@ type node struct {
 	inbox      []func()
 	turnQueued bool
 	busyUntil  time.Duration
+	suspended  time.Duration // how long its clock has stood still
 
 	// What the current turn has done so far.
 	sentAppends, savedEntries bool
-	votedInTerms              int
+	votedIn                   uint64 // last term it granted a vote in
 
 	last      raft.Status // after the previous turn
 	committed uint64      // highest index shown to the oracle
@@ -165,7 +166,7 @@ const firstIndex = 2
 
 // clock returns the time on a member's own clock.
 func (w *world) clock(n *node) time.Duration {
-	return w.now * time.Duration(w.plan.ClockRates[n.number]) / 1000
+	return (w.now - n.suspended) * time.Duration(w.plan.ClockRates[n.number]) / 1000
 }
 
 func (w *world) tick(n *node) {
@@ -193,7 +194,7 @@ func (w *world) turn(n *node) {
 		w.wake(n)
 		return
 	}
-	n.turnQueued, n.sentAppends, n.savedEntries, n.votedInTerms = false, false, false, 0
+	n.turnQueued, n.sentAppends, n.savedEntries, n.votedIn = false, false, false, 0
 	inbox := n.inbox
 	n.inbox = nil
 	w.guard(n, func() {
@@ -232,6 +233,9 @@ func (w *world) stop(n *node, f Fault) {
 		n.disk.losePower(random(w.plan.Seed, 2, uint64(n.id), n.life))
 	}
 	w.record("crash", n, f.Kind)
+	if !slices.ContainsFunc(w.nodes, func(n *node) bool { return n.up }) {
+		w.cover(AllDown)
+	}
 	w.after(min(f.For, max(0, w.plan.FaultsEnd-w.now)), func() { w.start(n) })
 }
 
@@ -276,8 +280,12 @@ func (w *world) fire(i int, n *node) {
 	case Cut:
 		w.cut(n, f, 1)
 		w.after(f.For, func() { w.cut(n, f, -1) })
-	case Stall:
-		n.busyUntil = max(n.busyUntil, w.now+f.For)
+	case Stall, Suspend:
+		from := max(n.busyUntil, w.now)
+		n.busyUntil = max(from, w.now+f.For)
+		if f.Kind == Suspend {
+			n.suspended += n.busyUntil - from
+		}
 	default:
 		panic(fmt.Sprintf("sim: unknown fault %q", f.Kind))
 	}
@@ -298,8 +306,13 @@ func (w *world) cut(n *node, f Fault, change int) {
 func (w *world) beforeDisk(n *node, op diskOp, name string) {
 	w.record(string(op), n, name)
 	switch {
+	case !n.up && op == opSync:
+		w.reach(n, CopyNotSynced)
+	case !n.up && op == opRename:
+		w.reach(n, CopyNotRenamed)
+	case !n.up && op == opSyncDir:
+		w.reach(n, CopyNotDurable)
 	case !n.up:
-		w.reach(n, Recovering)
 	case op == opWrite && n.sentAppends:
 		w.reach(n, AppendSentNotSynced)
 	case op == opFinish:
@@ -326,16 +339,24 @@ func (t transport) Send(m raft.Message) {
 		}
 	case raft.RequestVoteReply:
 		if b.VoteGranted {
-			if n.votedInTerms++; n.votedInTerms == 2 {
+			if n.votedIn != 0 && n.votedIn != m.Term {
 				w.cover(VotesInTwoTerms)
 			}
+			n.votedIn = m.Term
 			w.reach(n, VoteSyncedNotSent)
 		}
 	case raft.AppendEntriesReply:
 		if b.Success && n.savedEntries {
 			w.reach(n, EntriesSyncedNotSent)
 		}
-	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.StaleTerm:
+		if !b.Success {
+			w.cover(EntriesRejected)
+		}
+	case raft.PreVoteReply:
+		if !b.VoteGranted && n.raft.Status().Leader != 0 {
+			w.cover(PreVoteRefused)
+		}
+	case raft.PreVote, raft.RequestVote, raft.StaleTerm:
 	}
 	w.oracle.sending(n, m)
 	w.record("send", n, m)
@@ -343,6 +364,7 @@ func (t transport) Send(m raft.Message) {
 	l := link{n.number, int(m.To) - 1}
 	w.sent[l]++
 	fate := random(w.plan.Seed, 3, uint64(l.from*w.plan.Members+l.to), w.sent[l])
+	delay := between(fate, 0, w.plan.MaxDelay)
 	if w.now < w.plan.FaultsEnd {
 		if fate.IntN(1000) < w.plan.Loss {
 			w.record("drop", n, m)
@@ -351,8 +373,11 @@ func (t transport) Send(m raft.Message) {
 		if fate.IntN(1000) < w.plan.Duplicates {
 			w.deliver(m, between(fate, 0, 20*w.plan.MaxDelay))
 		}
+		if fate.IntN(1000) < w.plan.Late {
+			delay = between(fate, 0, 4*time.Second)
+		}
 	}
-	w.deliver(m, between(fate, 0, w.plan.MaxDelay))
+	w.deliver(m, delay)
 }
 
 // deliver hands over a message after a delay. A link that is cut by then loses what
@@ -370,12 +395,6 @@ func (w *world) deliver(m raft.Message, delay time.Duration) {
 			before := to.raft.Status()
 			if m.Term < before.CurrentTerm {
 				w.cover(OldTermMessage)
-			}
-			if _, ok := m.Body.(raft.PreVote); ok && m.Term > before.CurrentTerm && before.Leader != 0 {
-				w.cover(PreVoteRefused)
-			}
-			if b, ok := m.Body.(raft.AppendEntriesReply); ok && !b.Success {
-				w.cover(EntriesRejected)
 			}
 			to.replica.Receive(w.clock(to), m)
 		})
