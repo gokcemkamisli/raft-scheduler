@@ -275,3 +275,17 @@ func TestAbandonedSnapshotIsClosed(t *testing.T) {
 		t.Errorf("%d files are open, want only the current segment", fs.count)
 	}
 }
+
+// Without the check, a save would write no part of the state and still succeed.
+func TestChunksOfNoBytesAreRefused(t *testing.T) {
+	dir := Dir(t.TempDir())
+	if err := Create(dir, Options{SegmentBytes: 1 << 20, ChunkBytes: 1}, snapshotAt(1, 0, "genesis")); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("Open accepted ChunkBytes = 0")
+		}
+	}()
+	Open(dir, Options{SegmentBytes: 1 << 20}) //nolint:errcheck // it must not return
+}

@@ -219,6 +219,9 @@ func load(fsys FS) (f files, r Recovered, err error) {
 // without a torn last batch, and returns only when they are durable. Earlier segments
 // need no copy, because the next one was begun after their last sync had succeeded.
 func Open(fsys FS, o Options) (*Store, Recovered, error) {
+	if o.ChunkBytes < 1 {
+		panic(fmt.Sprintf("store: ChunkBytes = %d", o.ChunkBytes))
+	}
 	f, r, err := load(fsys)
 	if err != nil {
 		return nil, Recovered{}, err
