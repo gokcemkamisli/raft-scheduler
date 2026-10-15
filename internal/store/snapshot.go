@@ -110,7 +110,10 @@ func (w *snapshotWriter) publish(logStart uint64, s raft.Snapshot) error {
 	if err := w.add(encodeTrailer(logStart, s)); err != nil {
 		return err
 	}
-	if err := errors.Join(w.file.Close(), w.fs.Rename(w.name, snapshotName)); err != nil {
+	if err := w.file.Close(); err != nil {
+		return err
+	}
+	if err := w.fs.Rename(w.name, snapshotName); err != nil {
 		return err
 	}
 	return w.fs.SyncDir()

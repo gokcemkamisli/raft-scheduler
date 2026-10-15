@@ -250,7 +250,13 @@ func (s *Store) rewrite(f files) error {
 		return err
 	}
 	current := segmentName(s.segments[len(s.segments)-1].number)
-	if err := errors.Join(snapshot.Close(), s.fs.Rename(snapshotTemp, snapshotName), s.fs.Rename(segmentTemp, current)); err != nil {
+	if err := snapshot.Close(); err != nil {
+		return err
+	}
+	if err := s.fs.Rename(snapshotTemp, snapshotName); err != nil {
+		return err
+	}
+	if err := s.fs.Rename(segmentTemp, current); err != nil {
 		return err
 	}
 	if err := s.fs.SyncDir(); err != nil {

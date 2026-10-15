@@ -157,6 +157,34 @@ func (h *history) check(r store.Recovered) error {
 	return fmt.Errorf("recovered a snapshot at %d, %+v and %v, want one of %+v", last, r.HardState, r.Entries, h.possible)
 }
 
+// After a failed operation nobody knows what is on the disk. Going on could give a file its
+// final name although a step before that has failed.
+func TestStoreDoesNothingAfterAFailedOperation(t *testing.T) {
+	failed := errors.New("failed")
+	for k := 0; ; k++ {
+		d, h := newTestDisk(), &history{possible: []stored{{}}, states: map[uint64]string{1: "genesis"}}
+		d.rand = random(0, uint64(k), 0, 0)
+		count := 0
+		d.before = func(op diskOp, name string) error {
+			count++
+			switch {
+			case count == k+1:
+				return failed
+			case count > k+1:
+				t.Errorf("operation %d failed, then the store went on with %v of %s", k, op, name)
+			}
+			return nil
+		}
+		err := script(d, h)
+		if count <= k {
+			return
+		}
+		if !errors.Is(err, failed) {
+			t.Errorf("operation %d failed, but the store returned %v", k, err)
+		}
+	}
+}
+
 // A crash before every operation of the script, and another one before every operation
 // of the recovery from it, must leave the last completed step or the one in progress.
 func TestStoreSurvivesACrashAtEveryOperation(t *testing.T) {
