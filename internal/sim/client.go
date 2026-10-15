@@ -133,7 +133,7 @@ func (m machine) Apply(index uint64, request []byte) []byte {
 	switch a := session.DecodeAnswer(answer); {
 	case a.Status == session.Superseded:
 		m.w.cover(LateCopyRefused)
-	case a.Status == session.Done && len(a.Result) > 0 && !m.n.ran:
+	case a.Status == session.Done && len(a.Result) > 0 && !m.n.ran: // Only commands have results.
 		m.w.cover(RetryAnswered)
 	}
 	return answer
@@ -152,7 +152,7 @@ func (m machine) Restore(state []byte) {
 	}
 }
 
-// register is a service that stores the last command. Its digest covers all.
+// register is a service whose state is a digest of all commands.
 type register struct {
 	Digest uint64
 	Index  uint64 // of the last command

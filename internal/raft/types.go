@@ -158,7 +158,8 @@ func (InstallSnapshotReply) isBody() {}
 // the order in which they must be handled. Handling them in another order breaks
 // Raft; docs/design.md, section 3.1, says why.
 type Output struct {
-	// Appends may be sent at once. The leader's term is already durable, and
+	// Appends holds the AppendEntries and InstallSnapshot messages of a leader. They may be
+	// sent at once. The leader's term is already durable, and
 	// followers may write the entries while the leader does.
 	Appends []Message
 

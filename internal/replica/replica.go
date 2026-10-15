@@ -157,6 +157,7 @@ func (r *Replica) handle(out raft.Output) error {
 				return err
 			}
 		}
+		// Install has already stored the hard state.
 		if out.Snapshot == nil || len(out.Entries) > 0 {
 			if err := r.store.Append(out.HardState, out.Entries); err != nil {
 				return err

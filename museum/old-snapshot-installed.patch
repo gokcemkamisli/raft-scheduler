@@ -6,12 +6,12 @@ Runs: 60
 Caught by: commitIndex never decreases
 
 diff --git a/internal/raft/replication.go b/internal/raft/replication.go
-index 2847bfc..837a925 100644
+index d581b35..e620fdf 100644
 --- a/internal/raft/replication.go
 +++ b/internal/raft/replication.go
-@@ -213,7 +213,7 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
- 	// A member that has everything must not go back to the snapshot, however late the
+@@ -214,7 +214,7 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
  	// message is: it may have acknowledged entries after it.
+ 	// The answer is the same as to entries up to that index, and so is what follows from it.
  	have, ok := r.log.at(b.LastIncludedIndex)
 -	if b.LastIncludedIndex <= r.commitIndex || ok && have.Term == b.LastIncludedTerm {
 +	if ok && have.Term == b.LastIncludedTerm {

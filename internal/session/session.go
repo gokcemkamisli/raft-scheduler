@@ -72,7 +72,7 @@ const (
 	Done Status = iota + 1
 	// Expired means that the session does not exist, or no longer.
 	Expired
-	// Superseded means that the session has run a later command.
+	// Superseded means that the session has run a later command, or that seq is 0.
 	Superseded
 )
 
