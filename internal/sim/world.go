@@ -116,7 +116,7 @@ func Run(p Plan, trace io.Writer) Result {
 	for i := range p.Members {
 		n := &node{number: i, id: raft.MemberID(i + 1), disk: newDisk()}
 		n.disk.before = func(op diskOp, name string) error { return w.beforeDisk(n, op, name) }
-		n.disk.rand = random(p.Seed, 4, uint64(n.id), 0)
+		n.disk.rand = random(p.Seed, forFailedSyncs, uint64(n.id), 0)
 		n.disk.synced = func(name string, added []byte) { w.oracle.synced(n, name, added) }
 		w.nodes = append(w.nodes, n)
 	}
@@ -163,7 +163,7 @@ func (w *world) start(n *node) {
 		}
 		n.raft = raft.New(raft.Options{
 			ID: n.id, Timing: timing, MaxAppendBytes: w.plan.MaxAppendBytes, ChunkBytes: w.plan.ChunkBytes,
-			Rand: random(w.plan.Seed, 1, uint64(n.id), n.life),
+			Rand: random(w.plan.Seed, forElections, uint64(n.id), n.life),
 		}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, w.clock(n))
 		n.register = &register{}
 		n.sessions = session.New(service{w, n})
@@ -277,11 +277,11 @@ func (w *world) stop(n *node, f Fault) {
 			w.cover(PowerLossAfterError)
 			n.diskFailed = false
 		}
-		n.disk.losePower(random(w.plan.Seed, 2, uint64(n.id), n.life))
+		n.disk.losePower(random(w.plan.Seed, forPowerLoss, uint64(n.id), n.life))
 	}
 	if f.Kind == Damage {
 		n.damaged = true
-		n.disk.damage(random(w.plan.Seed, 5, uint64(n.id), n.life))
+		n.disk.damage(random(w.plan.Seed, forDamage, uint64(n.id), n.life))
 	}
 	w.record("crash", n, f.Kind)
 	if !slices.ContainsFunc(w.nodes, func(n *node) bool { return n.up }) {
@@ -444,7 +444,7 @@ func (t transport) Send(m raft.Message) {
 
 	l := link{n.number, int(m.To) - 1}
 	w.sent[l]++
-	delays := w.travel(random(w.plan.Seed, 3, uint64(l.from*w.plan.Members+l.to), w.sent[l]))
+	delays := w.travel(random(w.plan.Seed, forMessages, uint64(l.from*w.plan.Members+l.to), w.sent[l]))
 	if len(delays) == 0 {
 		w.record("drop", n, m)
 	}

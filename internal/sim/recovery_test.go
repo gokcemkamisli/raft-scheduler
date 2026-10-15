@@ -163,7 +163,7 @@ func TestStoreDoesNothingAfterAFailedOperation(t *testing.T) {
 	failed := errors.New("failed")
 	for k := 0; ; k++ {
 		d, h := newTestDisk(), &history{possible: []stored{{}}, states: map[uint64]string{1: "genesis"}}
-		d.rand = random(0, uint64(k), 0, 0)
+		d.rand = random(0, forFailedSyncs, uint64(k), 0)
 		count := 0
 		d.before = func(op diskOp, name string) error {
 			count++
@@ -216,7 +216,7 @@ func crashTwice(first, second int, seed uint64, powerLoss bool) (inScript, inRec
 	h := &history{possible: []stored{{}}, states: map[uint64]string{1: "genesis"}}
 	stop := func(k uint64) {
 		if powerLoss {
-			d.losePower(random(seed, uint64(first), uint64(second), k))
+			d.losePower(random(seed, forPowerLoss, uint64(first*1000+second), k))
 		}
 	}
 	if inScript, err = crashBefore(d, first, func() error { return script(d, h) }); err != nil {

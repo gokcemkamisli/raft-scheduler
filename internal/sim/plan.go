@@ -153,7 +153,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 	if !ok {
 		return Plan{}, fmt.Errorf("unknown profile %q, want one of %q", profile, Profiles())
 	}
-	r := random(seed, 0, 0, 0)
+	r := random(seed, forPlan, 0, 0)
 	p := Plan{
 		Seed: seed, Profile: profile,
 		Members:        3 + 2*r.IntN(2),
@@ -211,9 +211,24 @@ func between(r *rand.Rand, low, high time.Duration) time.Duration {
 	return low + time.Duration(r.Int64N(int64(high-low)))
 }
 
-// random returns a generator for one purpose, named by a, b and c. Decisions do not
-// share a stream, so removing one fault from a plan leaves the others as they were.
-func random(seed, a, b, c uint64) *rand.Rand {
+// purpose is what random numbers are for.
+type purpose uint64
+
+const (
+	forPlan purpose = iota
+	forElections
+	forPowerLoss
+	forMessages
+	forFailedSyncs
+	forDamage
+	forRequests
+	forClients
+)
+
+// random returns the generator for the decision that a and b number among those with the
+// same purpose. Decisions do not share a stream, so removing one fault from a plan leaves
+// the others as they were.
+func random(seed uint64, p purpose, a, b uint64) *rand.Rand {
 	const odd = 0x9e3779b97f4a7c15
-	return rand.New(rand.NewPCG(seed, ((a*odd+b)*odd+c)*odd))
+	return rand.New(rand.NewPCG(seed, ((uint64(p)*odd+a)*odd+b)*odd))
 }

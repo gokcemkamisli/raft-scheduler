@@ -40,7 +40,7 @@ type request struct {
 func (w *world) runClient(c *client) {
 	w.after(clientInterval, func() { w.runClient(c) })
 	c.turns++
-	r := random(w.plan.Seed, 5, uint64(c.id), c.turns)
+	r := random(w.plan.Seed, forClients, uint64(c.id), c.turns)
 	switch {
 	case c.request == nil:
 		c.request = c.next(r)
@@ -55,7 +55,7 @@ func (w *world) runClient(c *client) {
 	c.patience = w.now + clientPatience
 	c.sent++
 	n, q := w.nodes[c.target], c.request
-	for _, delay := range w.travel(random(w.plan.Seed, 6, uint64(c.id), c.sent)) {
+	for _, delay := range w.travel(random(w.plan.Seed, forRequests, uint64(c.id), c.sent)) {
 		w.after(delay, func() { w.request(c, n, q) })
 	}
 }
