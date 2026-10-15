@@ -230,3 +230,48 @@ func FuzzDecodeTrailer(f *testing.F) {
 		}
 	})
 }
+
+// openFiles counts the files that have not been closed.
+type openFiles struct {
+	FS
+	count int
+}
+
+func (fs *openFiles) Create(name string) (File, error) {
+	f, err := fs.FS.Create(name)
+	fs.count++
+	return &countedFile{f, fs}, err
+}
+
+type countedFile struct {
+	File
+	fs *openFiles
+}
+
+func (f *countedFile) Close() error {
+	f.fs.count--
+	return f.File.Close()
+}
+
+func TestAbandonedSnapshotIsClosed(t *testing.T) {
+	fs := &openFiles{FS: Dir(t.TempDir())}
+	o := Options{SegmentBytes: 1 << 20, ChunkBytes: 3}
+	if err := Create(fs, o, snapshotAt(1, 0, "genesis")); err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := Open(fs, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.BeginSave(snapshotAt(1, 0, "abandoned"), 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Install(raft.HardState{}, snapshotAt(5, 1, "installed")); err != nil {
+		t.Fatal(err)
+	}
+	if fs.count != 1 {
+		t.Errorf("%d files are open, want only the current segment", fs.count)
+	}
+}

@@ -323,12 +323,25 @@ type saving struct {
 // on, which must not be above the end of the snapshot plus one. A save in progress is
 // abandoned.
 func (s *Store) BeginSave(snapshot raft.Snapshot, firstKept uint64) error {
+	if err := s.abandonSave(); err != nil {
+		return fmt.Errorf("saving snapshot: %w", err)
+	}
 	w, err := newSnapshotWriter(s.fs, snapshotTemp)
 	if err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
 	}
 	s.saving = &saving{w, snapshot.State, snapshot, s.segments[s.oldestNeeded(firstKept)].number}
 	return nil
+}
+
+// abandonSave leaves the file behind. The next save or start replaces it.
+func (s *Store) abandonSave() error {
+	if s.saving == nil {
+		return nil
+	}
+	f := s.saving.w.file
+	s.saving = nil
+	return f.Close()
 }
 
 // oldestNeeded returns the position of the segment with the entry at firstKept. Later
@@ -387,7 +400,9 @@ func (s *Store) Install(hs raft.HardState, snapshot raft.Snapshot) error {
 }
 
 func (s *Store) install(hs raft.HardState, snapshot raft.Snapshot) error {
-	s.saving = nil
+	if err := s.abandonSave(); err != nil {
+		return err
+	}
 	// The new log is a segment without entries. Until the snapshot has its name, it is
 	// just another batch of the old log.
 	logStart := s.next
