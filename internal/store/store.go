@@ -141,7 +141,10 @@ func create(fsys FS, o Options, s raft.Snapshot) error {
 	if err := writeSynced(f, encodeBatch(first, encodePayload(raft.HardState{}, nil))); err != nil {
 		return err
 	}
-	if err := errors.Join(f.Close(), fsys.SyncDir()); err != nil {
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := fsys.SyncDir(); err != nil {
 		return err
 	}
 	return writeSnapshot(fsys, snapshotTemp, o.ChunkBytes, first, s)
@@ -351,8 +354,8 @@ func (s *Store) abandonSave() error {
 // entries were written after it. If the log has only later ones, that is the segment
 // with the first of them, and without any entry only the current one, for its hard state.
 //
-// An entry at firstKept is in the newest segment with an entry at or below it: whatever wrote that
-// lower entry also removed firstKept, which was then written again.
+// An entry at firstKept is in the newest segment with an entry at or below it: whatever
+// wrote that lower entry also removed firstKept, which was then written again.
 func (s *Store) oldestNeeded(firstKept uint64) int {
 	for i, g := range slices.Backward(s.segments) {
 		if g.low <= firstKept {
