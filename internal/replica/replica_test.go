@@ -256,3 +256,27 @@ func TestEntriesRightBehindASnapshotAreStored(t *testing.T) {
 		t.Errorf("stored a snapshot at %d and entries %v, want 8 and entry 9", stored.Snapshot.LastIncludedIndex, stored.Entries)
 	}
 }
+
+func TestChangeIsConfirmedWhenItIsCommitted(t *testing.T) {
+	r, _ := newReplica(t)
+	const now = 2 * time.Second
+	var answers []error
+	change := func() {
+		r.Change(raft.Change{Kind: raft.Remove, ID: 3}, func(err error) { answers = append(answers, err) })
+	}
+	change()
+	lead(t, r)
+	change()
+	r.Receive(now, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntriesReply{Success: true, MatchIndex: 2}})
+	endTurn(t, r, now)
+	change()
+	endTurn(t, r, now)
+	if want := []error{raft.ErrNotLeader, raft.ErrNotReady}; !slices.Equal(answers, want) {
+		t.Fatalf("answers before the commit = %v, want %v", answers, want)
+	}
+	r.Receive(now, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntriesReply{Success: true, MatchIndex: 3}})
+	endTurn(t, r, now)
+	if len(answers) != 3 || answers[2] != nil {
+		t.Errorf("answers after the commit = %v, want nil at the end", answers)
+	}
+}

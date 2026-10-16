@@ -12,7 +12,8 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
-// ErrUnknown means that the member cannot tell whether the command will be applied.
+// ErrUnknown means that the member cannot tell whether the command or change will be
+// committed.
 var ErrUnknown = errors.New("outcome unknown")
 
 // Transport sends messages without waiting. It may lose, delay, duplicate and
@@ -83,6 +84,23 @@ func (r *Replica) Receive(now time.Duration, m raft.Message) { r.raft.Step(now, 
 func (r *Replica) Propose(command []byte, done func(result []byte, err error)) {
 	r.failDeposed()
 	index, term, err := r.raft.Propose(command)
+	r.wait(index, term, err, done)
+}
+
+// Change asks for a change of the members. It calls done like Propose, with nil once the
+// change is committed.
+func (r *Replica) Change(c raft.Change, done func(error)) {
+	r.failDeposed()
+	index, term, err := r.raft.ProposeChange(c)
+	r.wait(index, term, err, func(_ []byte, err error) { done(err) })
+}
+
+// TransferLeadership makes another member the leader, if one is ready for it. It returns
+// before that has happened.
+func (r *Replica) TransferLeadership() error { return r.raft.TransferLeadership() }
+
+// wait calls done when the entry of a proposal has been applied, or with the error now.
+func (r *Replica) wait(index, term uint64, err error, done func([]byte, error)) {
 	if err != nil {
 		done(nil, err)
 		return
