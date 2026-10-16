@@ -248,8 +248,8 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
 		return
 	}
 	// A member that has everything must not go back to the snapshot, however late the
-	// message is: it may have acknowledged entries after it.
-	// The answer is the same as to entries up to that index, and so is what follows from it.
+	// message is: it may have acknowledged entries after it. The answer is the same as to
+	// entries up to that index, and so is what follows from it.
 	have, ok := r.log.at(b.LastIncludedIndex)
 	if b.LastIncludedIndex <= r.commitIndex || ok && have.Term == b.LastIncludedTerm {
 		r.commitIndex = max(r.commitIndex, b.LastIncludedIndex)
