@@ -232,3 +232,27 @@ func TestReadsWithoutLeadershipAreRefused(t *testing.T) {
 		t.Errorf("reads answered with %v, want %v", got, want)
 	}
 }
+
+// The entries continue the snapshot, so they are acknowledged in the same turn. They must
+// be on the disk then.
+func TestEntriesRightBehindASnapshotAreStored(t *testing.T) {
+	r, rec := newReplica(t)
+	c := raft.Configuration{Members: []raft.Member{{ID: 1}, {ID: 2}, {ID: 3}}}
+	r.Receive(0, raft.Message{From: 2, To: 1, Term: 1, Body: raft.InstallSnapshot{
+		LastIncludedIndex: 8, LastIncludedTerm: 1, Configuration: c, Data: []byte("new state"), Done: true,
+	}})
+	r.Receive(0, raft.Message{From: 2, To: 1, Term: 1, Body: raft.AppendEntries{
+		PrevLogIndex: 8, PrevLogTerm: 1, Entries: []raft.Entry{{Index: 9, Term: 1, Data: []byte("x")}}, LeaderCommit: 9,
+	}})
+	endTurn(t, r, 0)
+	if want := []string{"send success", "send success", "restore new state", "apply x"}; !slices.Equal(rec.events[len(rec.events)-len(want):], want) {
+		t.Errorf("events = %q, want %q at the end", rec.events, want)
+	}
+	stored, err := store.Load(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(stored.Entries); stored.Snapshot.LastIncludedIndex != 8 || n != 1 || stored.Entries[0].Index != 9 {
+		t.Errorf("stored a snapshot at %d and entries %v, want 8 and entry 9", stored.Snapshot.LastIncludedIndex, stored.Entries)
+	}
+}

@@ -185,6 +185,65 @@ func TestStoreDoesNothingAfterAFailedOperation(t *testing.T) {
 	}
 }
 
+// After a failed operation the page cache may hold what the disk does not. A member that
+// restarts from it and goes on must not depend on that when the power fails.
+func TestStoreSurvivesAFailedOperationAndALaterPowerLoss(t *testing.T) {
+	for seed := range uint64(20) {
+		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
+			t.Parallel()
+			for k, more := 0, true; more; k++ {
+				var err error
+				if more, err = failThenLosePower(k, seed); err != nil {
+					t.Fatalf("operation %d fails: %v", k, err)
+				}
+			}
+		})
+	}
+}
+
+// failThenLosePower lets operation k of the script fail. It reports whether the script got
+// that far.
+func failThenLosePower(k int, seed uint64) (reached bool, err error) {
+	d := newTestDisk()
+	d.rand = random(seed, forFailedSyncs, uint64(k), 0)
+	h := &history{possible: []stored{{}}, states: map[uint64]string{1: "genesis"}}
+	failed := errors.New("failed")
+	count := 0
+	d.before = func(diskOp, string) error {
+		if count++; count == k+1 {
+			return failed
+		}
+		return nil
+	}
+	err = script(d, h)
+	d.before = noCrash
+	if !errors.Is(err, failed) {
+		return false, err
+	}
+	s, restarted, err := openOrCreate(d)
+	if err != nil {
+		return true, fmt.Errorf("restart: %w", err)
+	}
+	if err := h.check(restarted); err != nil {
+		return true, fmt.Errorf("restart: %w", err)
+	}
+	hs := raft.HardState{CurrentTerm: 9}
+	if err := s.Append(hs, nil); err != nil {
+		return true, err
+	}
+	d.losePower(random(seed, forPowerLoss, uint64(k), 0))
+	_, got, err := openOrCreate(d)
+	if err != nil {
+		return true, fmt.Errorf("after the power loss: %w", err)
+	}
+	want := restarted
+	want.HardState, want.Batches, want.Torn = hs, got.Batches, false
+	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+		return true, fmt.Errorf("state after the power loss (-want +got):\n%s", diff)
+	}
+	return true, nil
+}
+
 // A crash before every operation of the script, and another one before every operation
 // of the recovery from it, must leave the last completed step or the one in progress.
 func TestStoreSurvivesACrashAtEveryOperation(t *testing.T) {
