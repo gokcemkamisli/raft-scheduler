@@ -178,14 +178,23 @@ func (r *Raft) appendMissing(entries []Entry) {
 	}
 }
 
+// answeredBy notes that a follower has answered a message of the given round. It returns
+// nil if the member is not in the configuration.
+func (r *Raft) answeredBy(id MemberID, round uint64) *follower {
+	f := r.followers[id]
+	if f != nil {
+		f.lastHeard = r.now
+		f.round = max(f.round, round)
+		f.unanswered = max(0, f.unanswered-1)
+	}
+	return f
+}
+
 func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
-	f := r.followers[from]
+	f := r.answeredBy(from, b.Round)
 	if f == nil {
 		return
 	}
-	f.lastHeard = r.now
-	f.round = max(f.round, b.Round)
-	f.unanswered = max(0, f.unanswered-1)
 	if b.Success {
 		f.matchIndex = max(f.matchIndex, b.MatchIndex)
 		f.nextIndex = max(f.nextIndex, f.matchIndex+1)
@@ -249,13 +258,10 @@ func (r *Raft) install(s Snapshot) {
 }
 
 func (r *Raft) handleInstallSnapshotReply(from MemberID, b InstallSnapshotReply) {
-	f := r.followers[from]
+	f := r.answeredBy(from, b.Round)
 	if f == nil {
 		return
 	}
-	f.lastHeard = r.now
-	f.round = max(f.round, b.Round)
-	f.unanswered = max(0, f.unanswered-1)
 	if f.transfer != nil && f.transfer.LastIncludedIndex == b.LastIncludedIndex {
 		f.transfer.offset = b.NextOffset
 	}
