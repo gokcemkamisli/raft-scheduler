@@ -262,7 +262,7 @@ func (w *world) guard(n *node, code func()) {
 		case crash:
 			w.stop(n, r.fault)
 		default:
-			w.oracle.fail("no panic", "member %d: %v", n.id, r)
+			w.oracle.fail(checkNoPanic, "member %d: %v", n.id, r)
 		}
 	}()
 	code()

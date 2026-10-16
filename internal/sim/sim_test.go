@@ -66,7 +66,7 @@ func TestPowerLossOnlyTakesWhatIsNotSynced(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		d.losePower(random(seed, 0, 0, 0))
+		d.losePower(random(seed, forPowerLoss, 0, 0))
 
 		name := "a"
 		content, err := d.ReadFile(name)

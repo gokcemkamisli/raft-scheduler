@@ -16,6 +16,7 @@ const (
 	checkElected       = "a leader has a quorum of durable votes"
 	checkOneVote       = "a member votes once per term"
 	checkKeepsSynced   = "a member recovers everything it has synced"
+	checkWritesWhole   = "a member writes complete batches"
 	checkBackedByDisk  = "each message is backed by durable state"
 	checkLogMatching   = "same index and term, same entry and predecessor"
 	checkCompleteness  = "a new leader has every entry committed in earlier terms"
@@ -28,6 +29,7 @@ const (
 	checkOnce          = "a command runs once, and before the later ones of its client"
 	checkAcknowledged  = "an acknowledged command has run and has its own result"
 	checkSession       = "a session lives until it is closed"
+	checkNoPanic       = "no panic"
 	checkStops         = "a member stops only after a disk fault"
 	checkRecovers      = "the cluster recovers when faults stop"
 )
@@ -155,7 +157,7 @@ func (o *oracle) synced(n *node, name string, added []byte) {
 	disk := &o.disks[n.number]
 	batch := store.Recovered{Batches: disk.Batches}
 	if _, _, err := batch.Replay(added); err != nil {
-		o.fail("a member writes complete batches", "member %d: %v", n.id, err)
+		o.fail(checkWritesWhole, "member %d: %v", n.id, err)
 		return
 	}
 	n.savedEntries = n.savedEntries || len(batch.Entries) > 0
@@ -164,7 +166,7 @@ func (o *oracle) synced(n *node, name string, added []byte) {
 	}
 	before := disk.HardState
 	if _, _, err := disk.Replay(added); err != nil {
-		o.fail("a member writes complete batches", "member %d: %v", n.id, err)
+		o.fail(checkWritesWhole, "member %d: %v", n.id, err)
 		return
 	}
 	if hs := disk.HardState; hs.CurrentTerm < before.CurrentTerm ||

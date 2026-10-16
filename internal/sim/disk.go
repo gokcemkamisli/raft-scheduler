@@ -39,7 +39,7 @@ type disk struct {
 	synced func(name string, added []byte)
 
 	files  map[string]*file // what the process sees
-	newest *file            // the last one synced under its name
+	newest *file            // the segment that was synced last
 	// durable is the directory at the last SyncDir, pending the changes since.
 	durable map[string]*file
 	pending []change
