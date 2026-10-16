@@ -263,3 +263,57 @@ func TestHeartbeatCarriesEntriesIfTheLogHasThemAfterAll(t *testing.T) {
 		}
 	}
 }
+
+func TestLeaderKeepsWhatAnsweringFollowersNeed(t *testing.T) {
+	const last = 10
+	tests := []struct {
+		name  string
+		setUp func(r *Raft)
+		want  uint64
+	}{
+		{"all have everything", func(r *Raft) {
+			r.followers[2].matchIndex, r.followers[3].matchIndex = last, last
+		}, last},
+		{"one is behind", func(r *Raft) {
+			r.followers[2].matchIndex, r.followers[3].matchIndex = last, 6
+		}, 6},
+		{"one gets a snapshot", func(r *Raft) {
+			r.followers[2].matchIndex = last
+			r.followers[3].transfer = &transfer{Snapshot: snapshot(5, 0, "")}
+		}, 5},
+		{"a silent one", func(r *Raft) {
+			r.followers[2].matchIndex, r.followers[3].lastHeard = last, r.now-electionTimeout
+		}, last},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newMember(1, 3, HardState{})
+			elect(t, r)
+			for range last - 2 {
+				r.Propose(nil)
+			}
+			drain(r)
+			r.commitIndex, r.lastApplied = last, last
+			tt.setUp(r)
+			r.Compact(snapshot(last, 1, ""), last)
+			if got := r.log.base(); got != tt.want {
+				t.Errorf("the log starts after %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSlowFollowerCannotHoldBackTheLogForever(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	elect(t, r)
+	for range maxHeldBack + 100 {
+		r.Propose(nil)
+	}
+	drain(r)
+	last := r.log.last().Index
+	r.commitIndex, r.lastApplied = last, last
+	r.Compact(snapshot(last, 1, ""), last)
+	if got := last - r.log.base(); got != maxHeldBack {
+		t.Errorf("the leader keeps %d entries, want %d", got, maxHeldBack)
+	}
+}

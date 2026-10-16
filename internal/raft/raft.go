@@ -116,10 +116,13 @@ func (r *Raft) NextSnapshot(keep uint64) (s Snapshot, base uint64) {
 }
 
 // Compact tells the member that the snapshot s is durable, so that it can forget the
-// entries up to base.
+// entries up to base. A leader keeps those that its followers still need.
 func (r *Raft) Compact(s Snapshot, base uint64) {
 	r.snapshot = s
-	r.log.compact(base)
+	if r.role == Leader {
+		base = min(base, r.passedByFollowers())
+	}
+	r.log.compact(max(base, r.log.base()))
 }
 
 // Propose appends a command to the leader's log and returns its position. The

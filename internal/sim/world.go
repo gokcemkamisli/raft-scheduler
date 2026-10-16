@@ -92,8 +92,9 @@ type node struct {
 	sentAppends, savedEntries bool
 	votedIn                   uint64 // last term it granted a vote in
 
-	last      raft.Status // after the previous turn
-	committed uint64      // highest index shown to the oracle
+	last      raft.Status   // after the previous turn
+	committed uint64        // highest index shown to the oracle
+	caughtUp  time.Duration // when it last had almost all committed entries
 }
 
 // Run executes a plan. If trace is not nil it receives one JSON object per event.

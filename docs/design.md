@@ -646,6 +646,11 @@ starts the collection again. Equal index and term mean an equal state, so a new 
 may continue where the old one stopped. The leader keeps to the snapshot it began with,
 even if it has a newer one by now.
 
+A leader does not forget entries that an answering follower lacks and will not get with
+the snapshot on its way. Otherwise the follower needs the next snapshot as soon as it has
+installed this one, and under load that never ends. The entries stay in memory only, and at
+most 65,536 of them, so a follower that is slower than the load cannot fill the leader.
+
 One part at a time is on its way, and only an answer to that part leads to the next one.
 If every answer did, each duplicate would live on until the end of the transfer, and
 a slow link would carry nothing but copies. A heartbeat during a transfer is an empty part:

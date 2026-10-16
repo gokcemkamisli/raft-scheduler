@@ -52,11 +52,9 @@ type oracle struct {
 	newest          map[int]int       // the newest command of each client that has run
 	lastRun         uint64            // index of the newest of all
 	// onMajority holds uncommitted entries of old terms that were on a majority.
-	onMajority map[uint64]uint64
-	reigns     map[uint64]reign
-	// The last acknowledgement, and what was committed by then.
+	onMajority       map[uint64]uint64
+	reigns           map[uint64]reign
 	lastAcknowledged time.Duration
-	healthy          uint64
 }
 
 type position struct{ index, term uint64 }
@@ -368,6 +366,9 @@ func (o *oracle) commits(n *node) {
 		}
 		o.committed = append(o.committed, committedEntry{e, now.CurrentTerm})
 	}
+	if n.committed+3 >= o.committedIndex() { // The last few may still be on their way.
+		n.caughtUp = o.w.now
+	}
 }
 
 // applied checks a command that a member has run. The first member to get to an index
@@ -414,7 +415,7 @@ func (o *oracle) acknowledged(command string, result []byte) {
 	if want, ok := o.results[command]; !ok || !bytes.Equal(result, want) {
 		o.fail(checkAcknowledged, "%q was acknowledged with %q, its result is %q", command, result, want)
 	}
-	o.lastAcknowledged, o.healthy = o.w.now, o.committedIndex()
+	o.lastAcknowledged = o.w.now
 }
 
 // checkRecovered runs at the end, long after the last fault.
@@ -422,16 +423,13 @@ func (o *oracle) checkRecovered() {
 	if o.violation != nil {
 		return
 	}
-	if o.lastAcknowledged < o.w.plan.End-2*time.Second {
+	recent := o.w.plan.End - 2*time.Second
+	if o.lastAcknowledged < recent {
 		o.fail(checkRecovers, "the last command was acknowledged at %v", o.lastAcknowledged)
 	}
 	for _, n := range o.w.nodes {
-		// The last few entries may still be on their way.
-		if n.removed {
-			continue
-		}
-		if !n.up || n.committed+50 < o.healthy {
-			o.fail(checkRecovers, "member %d: up = %t, committed %d of %d", n.id, n.up, n.committed, o.healthy)
+		if !n.removed && (!n.up || n.caughtUp < recent) {
+			o.fail(checkRecovers, "member %d: up = %t, had almost all entries at %v, now %d of %d", n.id, n.up, n.caughtUp, n.committed, o.committedIndex())
 		}
 	}
 }

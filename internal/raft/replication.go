@@ -10,6 +10,9 @@ import (
 // heartbeat starts the count again, because the messages may be lost.
 const maxUnanswered = 16
 
+// maxHeldBack bounds the entries that a leader keeps for followers slower than the load.
+const maxHeldBack = 1 << 16
+
 // follower is what the leader knows about another member.
 type follower struct {
 	nextIndex  uint64
@@ -71,6 +74,25 @@ func (r *Raft) allowedUnanswered(f *follower) int {
 // needsSnapshot reports whether the log no longer holds the entries, or the term of the
 // entry before them, that the follower needs next.
 func (r *Raft) needsSnapshot(f *follower) bool { return f.nextIndex <= r.log.base() }
+
+// passedByFollowers returns the last index that no answering follower needs any more: each
+// has it, or gets it with the snapshot on its way. If the leader forgot later entries,
+// the follower would need another snapshot after this one, and so on while the load lasts.
+func (r *Raft) passedByFollowers() uint64 {
+	passed := r.lastApplied
+	for _, m := range r.log.configuration().Members {
+		if m.ID == r.ID || !r.heardRecently(m.ID) {
+			continue
+		}
+		f := r.followers[m.ID]
+		has := f.matchIndex
+		if f.transfer != nil {
+			has = max(has, f.transfer.LastIncludedIndex)
+		}
+		passed = min(passed, has)
+	}
+	return max(passed, r.lastApplied-min(r.lastApplied, maxHeldBack))
+}
 
 // sendHeartbeats sends every follower one message, an empty AppendEntries if there
 // is nothing new. If an earlier message was lost, the consistency check fails and
