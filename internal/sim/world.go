@@ -145,10 +145,12 @@ func Run(p Plan, trace io.Writer) Result {
 func (w *world) start(n *node) {
 	n.life++
 	w.guard(n, func() {
+		n.register = &register{}
+		n.sessions = session.New(service{w, n})
 		o := store.Options{SegmentBytes: w.plan.SegmentBytes, ChunkBytes: w.plan.ChunkBytes}
 		log, recovered, err := store.Open(n.disk, o)
 		if errors.Is(err, store.ErrNew) {
-			if err = store.Create(n.disk, o, w.genesis()); err == nil {
+			if err = store.Create(n.disk, o, w.genesis(n.sessions.Snapshot())); err == nil {
 				log, recovered, err = store.Open(n.disk, o)
 			}
 		}
@@ -163,11 +165,7 @@ func (w *world) start(n *node) {
 			ID: n.id, Timing: timing, MaxAppendBytes: w.plan.MaxAppendBytes, ChunkBytes: w.plan.ChunkBytes,
 			Rand: random(w.plan.Seed, forElections, uint64(n.id), n.life),
 		}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, w.clock(n))
-		n.register = &register{}
-		n.sessions = session.New(service{w, n})
-		if recovered.Snapshot.State != nil {
-			machine{w, n}.Restore(recovered.Snapshot.State)
-		}
+		machine{w, n}.Restore(recovered.Snapshot.State)
 		n.replica = replica.New(replica.Options{CompactBytes: w.plan.CompactBytes, KeepEntries: w.plan.KeepEntries}, n.raft, log, transport{w, n}, machine{w, n})
 		n.up = true
 		n.last, n.committed = n.raft.Status(), n.raft.Status().CommitIndex
@@ -176,9 +174,10 @@ func (w *world) start(n *node) {
 	})
 }
 
-// genesis is the snapshot from which every member starts.
-func (w *world) genesis() raft.Snapshot {
-	s := raft.Snapshot{LastIncludedIndex: firstIndex - 1}
+// genesis is the snapshot from which every member starts. It has a state like any other,
+// because a leader may send it.
+func (w *world) genesis(state []byte) raft.Snapshot {
+	s := raft.Snapshot{LastIncludedIndex: firstIndex - 1, State: state}
 	for i := range w.plan.Members {
 		s.Configuration.Members = append(s.Configuration.Members, raft.Member{ID: raft.MemberID(i + 1)})
 	}

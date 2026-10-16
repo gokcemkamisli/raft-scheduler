@@ -461,7 +461,9 @@ are two ways out:
 
 - `schedctl bootstrap <address>` turns exactly one empty member into a
   one-voter cluster. It writes a genesis snapshot at index 1 with that
-  configuration. It is refused if the member already belongs to a cluster.
+  configuration and the encoded state of an empty service, because this snapshot may
+  be the one that the next member receives. It is refused if the member already belongs
+  to a cluster.
 - `schedctl member add <address>` asks a running cluster to add the process as a
   learner. Its log is empty, so nothing at index 1 can match, and the leader
   sends a snapshot. The snapshot carries the cluster ID and the configuration.
