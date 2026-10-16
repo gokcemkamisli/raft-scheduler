@@ -7,8 +7,7 @@ import (
 )
 
 // maxUnanswered bounds the AppendEntries sent to one follower without an answer. A
-// heartbeat starts the count again, because the messages may be lost. The parts of a
-// snapshot are sent one at a time.
+// heartbeat starts the count again, because the messages may be lost.
 const maxUnanswered = 16
 
 // follower is what the leader knows about another member.
@@ -21,10 +20,11 @@ type follower struct {
 	transfer   *transfer // of a snapshot, if one has begun
 }
 
-// transfer goes on with its snapshot even if the leader has a newer one by now.
+// transfer goes on with its snapshot even if the leader has a newer one by now. One part
+// at a time is on its way.
 type transfer struct {
 	Snapshot
-	offset int
+	offset int // of that part
 }
 
 func (r *Raft) becomeLeader() {
@@ -78,8 +78,14 @@ func (r *Raft) needsSnapshot(f *follower) bool { return f.nextIndex <= r.log.bas
 func (r *Raft) sendHeartbeats() {
 	r.heartbeatDeadline = r.now + r.Timing.HeartbeatInterval
 	for _, m := range r.log.configuration().Members {
-		if m.ID != r.ID {
-			r.followers[m.ID].unanswered = 0
+		f := r.followers[m.ID]
+		switch {
+		case m.ID == r.ID:
+		case f.transfer != nil && r.needsSnapshot(f):
+			// The part on its way may be lost or just slow. An empty one asks which.
+			r.sendPart(m.ID, 0)
+		default:
+			f.unanswered = 0
 			r.sendNext(m.ID)
 		}
 	}
@@ -89,20 +95,20 @@ func (r *Raft) sendHeartbeats() {
 func (r *Raft) sendNext(to MemberID) {
 	f := r.followers[to]
 	f.unanswered++
-	if r.needsSnapshot(f) {
-		r.sendSnapshot(to)
-	} else {
+	if !r.needsSnapshot(f) {
 		r.sendAppendEntries(to)
+		return
 	}
-}
-
-func (r *Raft) sendSnapshot(to MemberID) {
-	f := r.followers[to]
 	if f.transfer == nil {
 		f.transfer = &transfer{Snapshot: r.snapshot}
 	}
-	t := f.transfer
-	end := min(t.offset+r.ChunkBytes, len(t.State))
+	r.sendPart(to, r.ChunkBytes)
+}
+
+// sendPart sends up to size bytes from the current position of the transfer.
+func (r *Raft) sendPart(to MemberID, size int) {
+	t := r.followers[to].transfer
+	end := min(t.offset+size, len(t.State))
 	r.out.Appends = append(r.out.Appends, Message{
 		From: r.ID, To: to, Term: r.hardState.CurrentTerm,
 		Body: InstallSnapshot{
@@ -185,7 +191,6 @@ func (r *Raft) answeredBy(id MemberID, round uint64) *follower {
 	if f != nil {
 		f.lastHeard = r.now
 		f.round = max(f.round, round)
-		f.unanswered = max(0, f.unanswered-1)
 	}
 	return f
 }
@@ -195,6 +200,7 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
 	if f == nil {
 		return
 	}
+	f.unanswered = max(0, f.unanswered-1)
 	if b.Success {
 		f.matchIndex = max(f.matchIndex, b.MatchIndex)
 		f.nextIndex = max(f.nextIndex, f.matchIndex+1)
@@ -244,7 +250,7 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
 			return
 		}
 	}
-	r.send(m.From, m.Term, InstallSnapshotReply{LastIncludedIndex: s.LastIncludedIndex, NextOffset: len(s.State), Round: b.Round})
+	r.send(m.From, m.Term, InstallSnapshotReply{LastIncludedIndex: s.LastIncludedIndex, Offset: b.Offset, NextOffset: len(s.State), Round: b.Round})
 }
 
 // install replaces the whole log. It held no committed entry after the end of the
@@ -262,8 +268,11 @@ func (r *Raft) handleInstallSnapshotReply(from MemberID, b InstallSnapshotReply)
 	if f == nil {
 		return
 	}
-	if f.transfer != nil && f.transfer.LastIncludedIndex == b.LastIncludedIndex {
-		f.transfer.offset = b.NextOffset
+	// Only an answer to the part on its way counts. If each one led to another part, every
+	// copy of a message would live on until the end of the transfer.
+	if t := f.transfer; t != nil && t.LastIncludedIndex == b.LastIncludedIndex && t.offset == b.Offset {
+		t.offset = b.NextOffset
+		f.unanswered = 0
 	}
 }
 

@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -159,5 +160,106 @@ func TestSnapshotHasTheConfigurationAtItsEnd(t *testing.T) {
 	}}, 0)
 	if diff := cmp.Diff(s.Configuration, again.Configuration()); diff != "" {
 		t.Errorf("configuration after a restart (-want +got):\n%s", diff)
+	}
+}
+
+// receiving returns a leader that has sent member 3 the first part, "abc", of a snapshot.
+func receiving(t *testing.T) *Raft {
+	t.Helper()
+	r := New(newMember(1, 3, HardState{}).Options, State{Snapshot: snapshot(8, 0, "abcdef")}, 0)
+	elect(t, r)
+	r.Step(r.now, Message{From: 3, To: 1, Term: 1, Body: AppendEntriesReply{PrevLogIndex: 8, ConflictIndex: 2}})
+	if got := partsSent(r); !slices.Equal(got, []string{"abc"}) {
+		t.Fatalf("sent %q, want the first part", got)
+	}
+	return r
+}
+
+func partsSent(r *Raft) (parts []string) {
+	sent, _ := drain(r)
+	for _, b := range bodies[InstallSnapshot](sent) {
+		parts = append(parts, string(b.Data))
+	}
+	return parts
+}
+
+func partReply(offset, next int) Message {
+	return Message{From: 3, To: 1, Term: 1, Body: InstallSnapshotReply{LastIncludedIndex: 8, Offset: offset, NextOffset: next}}
+}
+
+// If each answer led to another part, every copy of a message would live on until the end of
+// the transfer, and a slow link would carry nothing but copies.
+func TestSecondAnswerSendsNoSecondPart(t *testing.T) {
+	r := receiving(t)
+	r.Step(r.now, partReply(0, 3))
+	if got := partsSent(r); !slices.Equal(got, []string{"def"}) {
+		t.Errorf("sent %q after the answer, want the second part", got)
+	}
+	r.Step(r.now, partReply(0, 3))
+	if got := partsSent(r); got != nil {
+		t.Errorf("sent %q after a second answer to the first part, want nothing", got)
+	}
+}
+
+func TestHeartbeatFindsOutWhetherAPartIsLost(t *testing.T) {
+	r := receiving(t)
+	r.Tick(r.heartbeatDeadline)
+	if got := partsSent(r); !slices.Equal(got, []string{""}) {
+		t.Errorf("sent %q as heartbeat, want an empty part: the first one may just be slow", got)
+	}
+	r.Step(r.now, partReply(0, 0))
+	if got := partsSent(r); !slices.Equal(got, []string{"abc"}) {
+		t.Errorf("sent %q to a follower without the first part, want that part", got)
+	}
+}
+
+func TestTransferStartsAgainAfterTheFollowerRestarts(t *testing.T) {
+	r := receiving(t)
+	r.Step(r.now, partReply(0, 3))
+	drain(r)
+	r.Step(r.now, partReply(3, 0))
+	if got := partsSent(r); !slices.Equal(got, []string{"abc"}) {
+		t.Errorf("sent %q, want the first part", got)
+	}
+}
+
+// Both snapshots begin at offset 0, but the position in one says nothing about the other.
+func TestAnswerAboutAnotherSnapshotIsIgnored(t *testing.T) {
+	r := receiving(t)
+	r.Step(r.now, Message{From: 3, To: 1, Term: 1, Body: InstallSnapshotReply{LastIncludedIndex: 7, NextOffset: 300}})
+	if got := partsSent(r); got != nil {
+		t.Errorf("sent %q, want nothing", got)
+	}
+}
+
+func TestInstalledSnapshotIsTheOneToSend(t *testing.T) {
+	r := newMember(1, 3, HardState{CurrentTerm: 1})
+	r.Step(0, installMessage(1, snapshot(8, 1, "abc"), 0, "abc", true))
+	drain(r)
+	elect(t, r)
+	r.Step(r.now, Message{From: 3, To: 1, Term: 2, Body: AppendEntriesReply{PrevLogIndex: 8, ConflictIndex: 2}})
+	sent, _ := drain(r)
+	if got := bodies[InstallSnapshot](sent); len(got) != 1 || got[0].LastIncludedIndex != 8 {
+		t.Errorf("sent %+v, want the snapshot at 8", got)
+	}
+}
+
+// A late answer can lead back to entries that the log still has. If they get lost, only a
+// heartbeat repeats them, although a transfer had begun.
+func TestHeartbeatCarriesEntriesIfTheLogHasThemAfterAll(t *testing.T) {
+	r := New(newMember(1, 3, HardState{}).Options, State{
+		Snapshot: snapshot(8, 0, "abcdef"), Entries: []Entry{command(5, 0, ""), command(6, 0, ""), command(7, 0, ""), command(8, 0, "")},
+	}, 0)
+	elect(t, r)
+	for _, conflict := range []uint64{2, 7} {
+		r.Step(r.now, Message{From: 3, To: 1, Term: 1, Body: AppendEntriesReply{PrevLogIndex: 8, ConflictIndex: conflict}})
+		drain(r)
+	}
+	r.Tick(r.heartbeatDeadline)
+	sent, _ := drain(r)
+	for _, m := range sent {
+		if _, ok := m.Body.(AppendEntries); m.To == 3 && !ok {
+			t.Errorf("heartbeat is %+v, want AppendEntries", m.Body)
+		}
 	}
 }

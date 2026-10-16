@@ -135,6 +135,7 @@ type InstallSnapshot struct {
 // up to LastIncludedIndex answers with a successful AppendEntriesReply instead.
 type InstallSnapshotReply struct {
 	LastIncludedIndex uint64
+	Offset            int // of the part that is answered
 	NextOffset        int
 	Round             uint64
 }
@@ -158,9 +159,9 @@ func (InstallSnapshotReply) isBody() {}
 // the order in which they must be handled. Handling them in another order breaks
 // Raft; docs/design.md, section 3.1, says why.
 type Output struct {
-	// Appends holds the AppendEntries and InstallSnapshot messages of a leader. They may be
-	// sent at once. The leader's term is already durable, and
-	// followers may write the entries while the leader does.
+	// Appends holds the AppendEntries and InstallSnapshot messages of a leader. They may
+	// be sent at once: the leader's term is already durable, and followers may write the
+	// entries while the leader does.
 	Appends []Message
 
 	// If MustPersist is set, Snapshot, HardState and Entries must be made durable, and

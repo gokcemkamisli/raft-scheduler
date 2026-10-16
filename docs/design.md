@@ -275,7 +275,7 @@ to one when it installs its first snapshot.
 | `AppendEntriesReply` | `success`, `matchIndex`, `prevLogIndex`, `conflictIndex`, `conflictTerm`, `round` |
 | `StaleTerm` | none. Refuses an `AppendEntries` or `InstallSnapshot` of an older term. |
 | `InstallSnapshot` | `lastIncludedIndex`, `lastIncludedTerm`, `configuration` at that index, `offset`, `data`, `done`, `round` |
-| `InstallSnapshotReply` | `lastIncludedIndex`, `nextOffset`, `round`. After the last part the follower answers with a successful `AppendEntriesReply` at `lastIncludedIndex` instead. |
+| `InstallSnapshotReply` | `lastIncludedIndex`, `offset` of the part that is answered, `nextOffset`, `round`. After the last part the follower answers with a successful `AppendEntriesReply` at `lastIncludedIndex` instead. |
 | `TimeoutNow` | none |
 
 **Conflicts.** A follower skips entries it already has with the same index and
@@ -643,8 +643,15 @@ be hidden by compaction, because compaction stays below `commitIndex`.
 Otherwise the parts are collected in memory. A part at any other offset than the expected
 one is dropped, and the reply repeats the expected offset. A part of another snapshot
 starts the collection again. Equal index and term mean an equal state, so a new leader
-may continue where the old one stopped. The leader sends one part at a time and keeps to
-the snapshot it began with, even if it has a newer one by now. After the last part:
+may continue where the old one stopped. The leader keeps to the snapshot it began with,
+even if it has a newer one by now.
+
+One part at a time is on its way, and only an answer to that part leads to the next one.
+If every answer did, each duplicate would live on until the end of the transfer, and
+a slow link would carry nothing but copies. A heartbeat during a transfer is an empty part:
+its answer tells whether the last one was lost or is just slow.
+
+After the last part:
 
 1. Start a new segment whose first batch has the current term and vote and no entries.
    Sync file and directory.
