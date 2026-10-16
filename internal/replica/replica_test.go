@@ -137,7 +137,7 @@ func TestFollowerRefusesProposals(t *testing.T) {
 	r, _ := newReplica(t)
 	var got error
 	r.Propose([]byte("x"), func(_ []byte, err error) { got = err })
-	if !errors.Is(got, ErrNotLeader) {
+	if !errors.Is(got, raft.ErrNotLeader) {
 		t.Errorf("error = %v, want ErrNotLeader", got)
 	}
 }
@@ -228,7 +228,7 @@ func TestReadsWithoutLeadershipAreRefused(t *testing.T) {
 	}
 	r.Receive(2*time.Second, raft.Message{From: 3, To: 1, Term: 2, Body: raft.StaleTerm{}})
 	endTurn(t, r, 2*time.Second)
-	if want := []error{ErrNotLeader, ErrNotLeader, ErrNotLeader}; !slices.Equal(got, want) {
+	if want := []error{raft.ErrNotLeader, raft.ErrNotLeader, raft.ErrNotLeader}; !slices.Equal(got, want) {
 		t.Errorf("reads answered with %v, want %v", got, want)
 	}
 }

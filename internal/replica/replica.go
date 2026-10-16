@@ -12,13 +12,8 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
-var (
-	// ErrNotLeader means that the command was not accepted by this member.
-	ErrNotLeader = errors.New("not the leader")
-	// ErrUnknown means that the member cannot tell whether the command will be
-	// applied.
-	ErrUnknown = errors.New("outcome unknown")
-)
+// ErrUnknown means that the member cannot tell whether the command will be applied.
+var ErrUnknown = errors.New("outcome unknown")
 
 // Transport sends messages without waiting. It may lose, delay, duplicate and
 // reorder them.
@@ -87,9 +82,9 @@ func (r *Replica) Receive(now time.Duration, m raft.Message) { r.raft.Step(now, 
 // later turn, unless the process stops first.
 func (r *Replica) Propose(command []byte, done func(result []byte, err error)) {
 	r.failDeposed()
-	index, term, ok := r.raft.Propose(command)
-	if !ok {
-		done(nil, ErrNotLeader)
+	index, term, err := r.raft.Propose(command)
+	if err != nil {
+		done(nil, err)
 		return
 	}
 	r.waiting = append(r.waiting, proposal{index, term, done})
@@ -97,12 +92,12 @@ func (r *Replica) Propose(command []byte, done func(result []byte, err error)) {
 
 // Read calls done exactly once, now or in a later turn, unless the process stops first.
 // If the error is nil, the state machine then contains every command that was
-// acknowledged before the call to Read. ErrNotLeader means that it may not.
+// acknowledged before the call to Read. raft.ErrNotLeader means that it may not.
 func (r *Replica) Read(done func(error)) {
 	r.failDeposed()
-	id, ok := r.raft.Read()
-	if !ok {
-		done(ErrNotLeader)
+	id, err := r.raft.Read()
+	if err != nil {
+		done(err)
 		return
 	}
 	r.reads = append(r.reads, openRead{id, r.raft.Status().CurrentTerm, done})
@@ -211,7 +206,7 @@ func (r *Replica) failDeposed() {
 	leads := func(term uint64) bool { return s.Role == raft.Leader && s.CurrentTerm == term }
 	if len(r.reads) > 0 && !leads(r.reads[0].term) {
 		for _, read := range r.reads {
-			read.done(ErrNotLeader)
+			read.done(raft.ErrNotLeader)
 		}
 		r.reads = nil
 	}

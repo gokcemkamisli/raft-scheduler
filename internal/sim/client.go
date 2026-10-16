@@ -71,7 +71,7 @@ func (w *world) request(c *client, n *node, q *request) {
 				w.answered(c, q, session.DecodeAnswer(answer))
 			case replica.ErrUnknown:
 				w.cover(OutcomeUnknown)
-			case replica.ErrNotLeader:
+			case raft.ErrNotLeader:
 				if c.request == q {
 					c.patience = w.now
 				}

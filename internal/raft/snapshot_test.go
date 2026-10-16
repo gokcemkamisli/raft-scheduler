@@ -290,7 +290,7 @@ func TestLeaderKeepsWhatAnsweringFollowersNeed(t *testing.T) {
 			r := newMember(1, 3, HardState{})
 			elect(t, r)
 			for range last - 2 {
-				r.Propose(nil)
+				propose(t, r, "")
 			}
 			drain(r)
 			r.commitIndex, r.lastApplied = last, last
@@ -307,7 +307,7 @@ func TestSlowFollowerCannotHoldBackTheLogForever(t *testing.T) {
 	r := newMember(1, 3, HardState{})
 	elect(t, r)
 	for range maxHeldBack + 100 {
-		r.Propose(nil)
+		propose(t, r, "")
 	}
 	drain(r)
 	last := r.log.last().Index

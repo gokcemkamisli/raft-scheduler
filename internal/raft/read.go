@@ -10,14 +10,14 @@ type read struct {
 
 // Read asks for a linearizable read of the state machine. The read may be answered when
 // its ID is in Output.Reads. If the member loses its leadership before that, the ID never
-// appears. Read returns false if this member is not the leader.
+// appears. The error is ErrNotLeader or nil.
 //
 // The proof is a round: messages to the followers carry its number, and they repeat it. An
 // answer to an earlier round proves nothing, because another member may have been elected
 // since. Reads that arrive before the next Output share a round.
-func (r *Raft) Read() (ReadID, bool) {
+func (r *Raft) Read() (ReadID, error) {
 	if r.role != Leader {
-		return 0, false
+		return 0, ErrNotLeader
 	}
 	if !r.roundIsNew() {
 		r.round++
@@ -26,7 +26,7 @@ func (r *Raft) Read() (ReadID, bool) {
 	// Before the no-op is committed, the member may not know what earlier leaders have
 	// committed. All of that lies before the no-op.
 	r.reads = append(r.reads, read{r.lastID, max(r.commitIndex, r.termStart), r.round})
-	return r.lastID, true
+	return r.lastID, nil
 }
 
 // roundIsNew reports whether no message with the current round has left this member yet.

@@ -1,10 +1,14 @@
 package raft
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
 )
+
+// ErrNotLeader means that this member does not lead the cluster and has done nothing.
+var ErrNotLeader = errors.New("not the leader")
 
 // Options configure a member.
 type Options struct {
@@ -126,14 +130,14 @@ func (r *Raft) Compact(s Snapshot, base uint64) {
 }
 
 // Propose appends a command to the leader's log and returns its position. The
-// command is chosen once an entry with this index and term is committed. Propose
-// returns false if this member is not the leader.
-func (r *Raft) Propose(command []byte) (index, term uint64, ok bool) {
+// command is chosen once an entry with this index and term is committed. The error is
+// ErrNotLeader or nil.
+func (r *Raft) Propose(command []byte) (index, term uint64, err error) {
 	if r.role != Leader {
-		return 0, 0, false
+		return 0, 0, ErrNotLeader
 	}
 	e := r.appendAsLeader(EntryCommand, command)
-	return e.Index, e.Term, true
+	return e.Index, e.Term, nil
 }
 
 // Output returns what has to be done now, or false if there is nothing.

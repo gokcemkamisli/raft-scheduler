@@ -8,9 +8,9 @@ import (
 // mustRead begins a read and hands out the messages that it causes.
 func mustRead(t *testing.T, r *Raft) (ReadID, []Message) {
 	t.Helper()
-	id, ok := r.Read()
-	if !ok {
-		t.Fatal("the leader refused a read")
+	id, err := r.Read()
+	if err != nil {
+		t.Fatal(err)
 	}
 	out, _ := r.Output()
 	if len(out.Reads) > 0 {
@@ -74,7 +74,10 @@ func TestAnswerToAnOlderRoundConfirmsNoRead(t *testing.T) {
 
 func TestReadsBeforeOneOutputShareARound(t *testing.T) {
 	r := leaderOfTerm1(t)
-	first, _ := r.Read()
+	first, err := r.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
 	second, sent := mustRead(t, r)
 	if got := bodies[AppendEntries](sent); len(got) != 2 {
 		t.Errorf("two reads sent %d messages, want one to each follower", len(got))
@@ -115,7 +118,7 @@ func TestReadIsLostWithTheLeadership(t *testing.T) {
 	r := leaderOfTerm1(t)
 	mustRead(t, r)
 	r.Step(r.now, Message{From: 3, To: 1, Term: 2, Body: StaleTerm{}})
-	if _, ok := r.Read(); ok {
+	if _, err := r.Read(); err == nil {
 		t.Error("a follower accepted a read")
 	}
 	drain(r)

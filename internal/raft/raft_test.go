@@ -62,6 +62,16 @@ func elect(t *testing.T, r *Raft) {
 	drain(r)
 }
 
+// propose appends a command to the log of a leader.
+func propose(t *testing.T, r *Raft, command string) (index, term uint64) {
+	t.Helper()
+	index, term, err := r.Propose([]byte(command))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return index, term
+}
+
 func bodies[B Body](messages []Message) []B {
 	var found []B
 	for _, m := range messages {
@@ -258,7 +268,7 @@ func TestHeartbeatResumesSendingAfterLoss(t *testing.T) {
 	r.MaxAppendBytes = 1
 	elect(t, r)
 	for range 3 * maxUnanswered {
-		r.Propose([]byte("x"))
+		propose(t, r, "x")
 	}
 	sent, _ := drain(r)
 	if got := len(bodies[AppendEntries](sent)); got > 2*maxUnanswered {
@@ -287,7 +297,7 @@ func TestOldTermEntryIsNotCommittedByCounting(t *testing.T) {
 func TestLeaderCountsItsOwnCopyOnlyWhenDurable(t *testing.T) {
 	r := newMember(1, 3, HardState{})
 	elect(t, r)
-	index, term, _ := r.Propose([]byte("x"))
+	index, term := propose(t, r, "x")
 	r.Output()
 	r.Step(r.now, Message{From: 2, To: 1, Term: term, Body: AppendEntriesReply{Success: true, MatchIndex: index}})
 	if r.commitIndex >= index {
@@ -329,7 +339,7 @@ func TestCommitIndexStaysWithinVerifiedPrefix(t *testing.T) {
 func TestDelayedSuccessDoesNotLowerMatchIndex(t *testing.T) {
 	r := newMember(1, 3, HardState{})
 	elect(t, r)
-	r.Propose([]byte("x"))
+	propose(t, r, "x")
 	drain(r)
 	for _, match := range []uint64{3, 2} {
 		r.Step(r.now, Message{From: 2, To: 1, Term: 1, Body: AppendEntriesReply{Success: true, MatchIndex: match}})
