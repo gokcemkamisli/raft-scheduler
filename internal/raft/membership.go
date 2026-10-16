@@ -41,7 +41,7 @@ type Change struct {
 // its position. It takes effect at once, but may be lost until it is committed. The error
 // is ErrNotLeader, ErrNotReady, ErrImpossibleChange or nil.
 func (r *Raft) ProposeChange(c Change) (index, term uint64, err error) {
-	if r.role != Leader {
+	if r.role != Leader || r.successor.id != 0 {
 		return 0, 0, ErrNotLeader
 	}
 	// Two leaders must not go on from the same configuration with different changes, or

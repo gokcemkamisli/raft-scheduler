@@ -225,7 +225,7 @@ func (o *oracle) sending(n *node, m raft.Message) {
 	case raft.AppendEntries:
 		backed = votedFor(n.id)
 		o.leads(n, m.Term)
-	case raft.InstallSnapshot:
+	case raft.InstallSnapshot, raft.TimeoutNow:
 		backed = votedFor(n.id)
 	case raft.InstallSnapshotReply:
 	case raft.AppendEntriesReply:

@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// ErrNotLeader means that this member does not lead the cluster and has done nothing.
+// ErrNotLeader means that this member does not lead the cluster, or is handing over the
+// leadership. It has done nothing.
 var ErrNotLeader = errors.New("not the leader")
 
 // Options configure a member.
@@ -52,6 +53,7 @@ type Raft struct {
 	followers         map[MemberID]*follower
 	heartbeatDeadline time.Duration
 	termStart         uint64 // index of the no-op
+	successor         successor
 
 	// round grows with every group of reads and never starts again.
 	round, roundSent uint64
@@ -133,7 +135,7 @@ func (r *Raft) Compact(s Snapshot, base uint64) {
 // command is chosen once an entry with this index and term is committed. The error is
 // ErrNotLeader or nil.
 func (r *Raft) Propose(command []byte) (index, term uint64, err error) {
-	if r.role != Leader {
+	if r.role != Leader || r.successor.id != 0 {
 		return 0, 0, ErrNotLeader
 	}
 	e := r.appendAsLeader(EntryCommand, command)
@@ -145,6 +147,7 @@ func (r *Raft) Output() (Output, bool) {
 	if r.role == Leader {
 		r.sendRound()
 		r.sendNewEntries()
+		r.tellSuccessor()
 	}
 	out := r.out
 	r.out = Output{}
@@ -183,6 +186,9 @@ func (r *Raft) Persisted() {
 // per heartbeat interval, after the messages that have already arrived.
 func (r *Raft) Tick(now time.Duration) {
 	r.now = now
+	if now >= r.successor.deadline {
+		r.successor = successor{}
+	}
 	switch {
 	case r.role == Leader && !r.log.configuration().HasQuorum(r.heardRecently):
 		// Check-quorum (thesis §6.2): a leader that cannot commit makes way.
@@ -230,6 +236,12 @@ func (r *Raft) Step(now time.Duration, m Message) {
 		if r.role == Leader && current {
 			r.handleInstallSnapshotReply(m.From, b)
 		}
+	case TimeoutNow:
+		if current && r.mayCampaign() {
+			// The others would refuse a pre-vote while they have a leader. A late or
+			// repeated message costs an election, but no safety.
+			r.startElection(true)
+		}
 	case StaleTerm: // Only its term matters.
 	default:
 		panic(fmt.Sprintf("raft: unknown message %T", b))
@@ -247,8 +259,8 @@ func (r *Raft) ignoresTermOf(m Message) bool {
 	case PreVoteReply:
 		return b.VoteGranted
 	case RequestVote:
-		return r.hasLeader()
-	case RequestVoteReply, AppendEntries, AppendEntriesReply, InstallSnapshot, InstallSnapshotReply, StaleTerm:
+		return r.hasLeader() && !b.LeadershipTransfer
+	case RequestVoteReply, AppendEntries, AppendEntriesReply, InstallSnapshot, InstallSnapshotReply, StaleTerm, TimeoutNow:
 		return false
 	default:
 		panic(fmt.Sprintf("raft: unknown message %T", b))
@@ -267,6 +279,7 @@ func (r *Raft) becomeFollower(term uint64, leader MemberID) {
 	r.votes = nil
 	r.followers = nil
 	r.reads = nil
+	r.successor = successor{}
 }
 
 func (r *Raft) resetElectionDeadline() {

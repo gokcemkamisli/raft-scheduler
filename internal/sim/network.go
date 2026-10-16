@@ -42,7 +42,7 @@ func (t transport) Send(m raft.Message) {
 		if !b.VoteGranted && n.raft.Status().Leader != 0 {
 			w.cover(PreVoteRefused)
 		}
-	case raft.PreVote, raft.RequestVote, raft.InstallSnapshot, raft.InstallSnapshotReply, raft.StaleTerm:
+	case raft.PreVote, raft.RequestVote, raft.InstallSnapshot, raft.InstallSnapshotReply, raft.StaleTerm, raft.TimeoutNow:
 	}
 	w.oracle.sending(n, m)
 	w.record("send", n, m)

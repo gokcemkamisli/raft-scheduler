@@ -89,6 +89,9 @@ type PreVoteReply struct {
 type RequestVote struct {
 	LastLogIndex uint64
 	LastLogTerm  uint64
+	// LeadershipTransfer means that the leader itself wants to be replaced, so that it is
+	// no reason to refuse.
+	LeadershipTransfer bool
 }
 
 // RequestVoteReply answers RequestVote.
@@ -145,7 +148,11 @@ type InstallSnapshotReply struct {
 // the member that refuses, and by the time it arrives the receiver may lead that term.
 type StaleTerm struct{}
 
+// TimeoutNow asks the leader's chosen successor to campaign at once (thesis §3.10).
+type TimeoutNow struct{}
+
 func (StaleTerm) isBody()            {}
+func (TimeoutNow) isBody()           {}
 func (PreVote) isBody()              {}
 func (PreVoteReply) isBody()         {}
 func (RequestVote) isBody()          {}

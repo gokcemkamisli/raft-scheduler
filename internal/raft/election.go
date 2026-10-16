@@ -28,13 +28,14 @@ func (r *Raft) startPreVote() {
 	r.receiveVote(r.ID)
 }
 
-func (r *Raft) startElection() {
+func (r *Raft) startElection(leadershipTransfer bool) {
 	r.resetElectionDeadline()
 	r.role = Candidate
+	r.leader = 0
 	r.votes = map[MemberID]bool{}
 	r.hardState = HardState{CurrentTerm: r.hardState.CurrentTerm + 1, VotedFor: r.ID}
 	last := r.log.last()
-	r.sendToVoters(r.hardState.CurrentTerm, RequestVote{LastLogIndex: last.Index, LastLogTerm: last.Term})
+	r.sendToVoters(r.hardState.CurrentTerm, RequestVote{LastLogIndex: last.Index, LastLogTerm: last.Term, LeadershipTransfer: leadershipTransfer})
 	// The own vote counts when it is durable; see Persisted.
 }
 
@@ -52,7 +53,7 @@ func (r *Raft) receiveVote(from MemberID) {
 		return
 	}
 	if r.role == PreCandidate {
-		r.startElection()
+		r.startElection(false)
 	} else {
 		r.becomeLeader()
 	}

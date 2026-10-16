@@ -476,11 +476,12 @@ that list, start with an empty log under its old identity, and could vote twice.
 
 ### 4.9 Leadership transfer and slow followers
 
-To transfer, the leader stops accepting proposals, brings the target's
-`matchIndex` up to its last index, and sends `TimeoutNow`. The target starts an
-election at once, without pre-vote. If no higher term appears within one election
-timeout, the leader resumes. A late or repeated `TimeoutNow` from the same term
-costs at most one election.
+To transfer, the leader picks the voter with the longest log among those that answer. The
+caller does not name one, so it cannot name a wrong one. The leader stops accepting
+proposals, waits until the successor's `matchIndex` has reached its last index, and sends
+`TimeoutNow` once. The successor starts an election at once, without pre-vote. If no
+higher term appears within one election timeout, the leader resumes. A late or repeated
+`TimeoutNow` from the same term costs at most one election.
 
 A follower is caught up from the in-memory log when the entries are there and by
 snapshot otherwise. Compaction keeps a bounded number of entries with indices

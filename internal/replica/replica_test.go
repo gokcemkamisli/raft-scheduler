@@ -45,7 +45,7 @@ func (r *recorder) Send(m raft.Message) {
 		}
 	case raft.RequestVoteReply:
 		r.note("send vote")
-	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.InstallSnapshot, raft.InstallSnapshotReply, raft.StaleTerm:
+	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.InstallSnapshot, raft.InstallSnapshotReply, raft.StaleTerm, raft.TimeoutNow:
 	}
 }
 
