@@ -5,7 +5,6 @@ package session
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"maps"
 	"slices"
 )
@@ -45,6 +44,9 @@ const (
 	kindCommand
 )
 
+// headerSize is the size of the kind, the session and seq.
+const headerSize = 1 + 8 + 8
+
 // Open returns the request for a new session. A repeated one opens another session.
 func Open() []byte { return encode(kindOpen, 0, 0, nil) }
 
@@ -72,8 +74,10 @@ const (
 	Done Status = iota + 1
 	// Expired means that the session does not exist, or no longer.
 	Expired
-	// Superseded means that the session has run a later command, or that seq is 0.
+	// Superseded means that the session has run a later command.
 	Superseded
+	// Malformed means that the request comes from none of the functions above.
+	Malformed
 )
 
 // Answer is the outcome of a request.
@@ -92,9 +96,13 @@ func DecodeAnswer(b []byte) Answer {
 	return Answer{Status: Status(b[0]), Session: binary.BigEndian.Uint64(b[1:]), Result: b[9:]}
 }
 
-// Apply runs a request, unless it has run before, and returns the encoded Answer.
+// Apply runs a request, unless it has run before, and returns the encoded Answer. It
+// accepts any bytes: a panic would stop every member, and again after each restart.
 func (s *Sessions) Apply(index uint64, request []byte) []byte {
-	kind, id, seq, command := request[0], binary.BigEndian.Uint64(request[1:]), binary.BigEndian.Uint64(request[9:]), request[17:]
+	if len(request) < headerSize {
+		return Answer{Status: Malformed}.encode()
+	}
+	kind, id, seq, command := request[0], binary.BigEndian.Uint64(request[1:]), binary.BigEndian.Uint64(request[9:]), request[headerSize:]
 	if kind == kindOpen {
 		s.open[index] = last{}
 		return Answer{Status: Done, Session: index}.encode()
@@ -106,9 +114,9 @@ func (s *Sessions) Apply(index uint64, request []byte) []byte {
 	case kind == kindClose:
 		delete(s.open, id)
 		return Answer{Status: Done, Session: id}.encode()
-	case kind != kindCommand:
-		panic(fmt.Sprintf("session: entry %d has a request of unknown kind %d", index, kind))
-	case seq == 0 || seq < previous.seq:
+	case kind != kindCommand || seq == 0:
+		return Answer{Status: Malformed, Session: id}.encode()
+	case seq < previous.seq:
 		return Answer{Status: Superseded, Session: id}.encode()
 	case seq > previous.seq:
 		previous = last{seq, s.service.Apply(index, command)}

@@ -78,8 +78,11 @@ func TestCommandRunsOnce(t *testing.T) {
 		{"an unknown session", []step{
 			{4, Command(9, 1, []byte("a")), Answer{Status: Expired, Session: 9}},
 		}, ""},
-		{"no number", []step{
-			{4, Command(2, 0, []byte("a")), Answer{Status: Superseded, Session: 2}},
+		{"malformed requests", []step{
+			{4, Command(2, 0, []byte("a")), Answer{Status: Malformed, Session: 2}},
+			{5, encode(99, 2, 1, []byte("a")), Answer{Status: Malformed, Session: 2}},
+			{6, []byte("short"), Answer{Status: Malformed}},
+			{7, nil, Answer{Status: Malformed}},
 		}, ""},
 	}
 	for _, tt := range tests {
@@ -105,4 +108,17 @@ func TestCommandRunsOnce(t *testing.T) {
 			})
 		}
 	}
+}
+
+func FuzzApplyNeverPanics(f *testing.F) {
+	for _, request := range [][]byte{Open(), Close(2), Command(2, 1, []byte("a"))} {
+		f.Add(request)
+	}
+	f.Fuzz(func(t *testing.T, request []byte) {
+		s := New(&journal{})
+		s.Apply(2, Open())
+		if a := DecodeAnswer(s.Apply(3, request)); a.Status < Done || a.Status > Malformed {
+			t.Errorf("status = %d", a.Status)
+		}
+	})
 }

@@ -6,14 +6,14 @@ Runs: 10
 Caught by: a command runs once, and before the later ones of its client
 
 diff --git a/internal/session/session.go b/internal/session/session.go
-index 031beb2..62bef14 100644
+index 217395f..d983aa5 100644
 --- a/internal/session/session.go
 +++ b/internal/session/session.go
-@@ -108,9 +108,7 @@ func (s *Sessions) Apply(index uint64, request []byte) []byte {
+@@ -116,9 +116,7 @@ func (s *Sessions) Apply(index uint64, request []byte) []byte {
  		return Answer{Status: Done, Session: id}.encode()
- 	case kind != kindCommand:
- 		panic(fmt.Sprintf("session: entry %d has a request of unknown kind %d", index, kind))
--	case seq == 0 || seq < previous.seq:
+ 	case kind != kindCommand || seq == 0:
+ 		return Answer{Status: Malformed, Session: id}.encode()
+-	case seq < previous.seq:
 -		return Answer{Status: Superseded, Session: id}.encode()
 -	case seq > previous.seq:
 +	case seq != previous.seq:
