@@ -34,13 +34,8 @@ func (r *Raft) becomeLeader() {
 	r.role = Leader
 	r.leader = r.ID
 	r.votes = nil
-	r.followers = map[MemberID]*follower{}
-	for _, m := range r.log.configuration().Members {
-		if m.ID != r.ID {
-			r.followers[m.ID] = &follower{nextIndex: r.log.last().Index + 1, lastHeard: r.now}
-		}
-	}
 	r.termStart = r.appendAsLeader(EntryNoOp, nil).Index
+	r.trackFollowers()
 	r.heartbeatDeadline = r.now + r.Timing.HeartbeatInterval
 }
 
@@ -316,6 +311,10 @@ func (r *Raft) advanceCommitIndex() {
 		e, _ := r.log.at(index)
 		if e.Term == r.hardState.CurrentTerm && r.log.configuration().HasQuorum(hasEntry) {
 			r.commitIndex = index
+			if r.log.configurationIndex() <= index && !r.log.configuration().IsVoter(r.ID) {
+				// It has led until its own removal was committed (thesis §4.2.2).
+				r.becomeFollower(r.hardState.CurrentTerm, 0)
+			}
 			return
 		}
 	}

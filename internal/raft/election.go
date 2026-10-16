@@ -16,7 +16,7 @@ func (r *Raft) upToDate(lastLogIndex, lastLogTerm uint64) bool {
 
 func (r *Raft) startPreVote() {
 	r.resetElectionDeadline()
-	if !r.log.configuration().IsVoter(r.ID) {
+	if !r.mayCampaign() {
 		return
 	}
 	r.role = PreCandidate

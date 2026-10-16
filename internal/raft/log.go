@@ -49,6 +49,16 @@ func (l *raftLog) configuration() Configuration {
 	return l.configurations[len(l.configurations)-1].Configuration
 }
 
+// configurationIndex returns the index of the latest configuration.
+func (l *raftLog) configurationIndex() uint64 {
+	return l.configurations[len(l.configurations)-1].index
+}
+
+// previousConfiguration returns the one before the latest, which must not be committed.
+func (l *raftLog) previousConfiguration() Configuration {
+	return l.configurations[len(l.configurations)-2].Configuration
+}
+
 // at returns the entry at index, or false if the log does not hold it. For the
 // base only index and term are meaningful.
 func (l *raftLog) at(index uint64) (Entry, bool) {

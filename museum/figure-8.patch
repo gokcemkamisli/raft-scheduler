@@ -6,10 +6,10 @@ Runs: 300
 Caught by: a new leader has every entry committed in earlier terms
 
 diff --git a/internal/raft/replication.go b/internal/raft/replication.go
-index 8c34f74..4250a35 100644
+index d1d8fac..3abc760 100644
 --- a/internal/raft/replication.go
 +++ b/internal/raft/replication.go
-@@ -165,8 +165,7 @@ func (r *Raft) advanceCommitIndex() {
+@@ -308,8 +308,7 @@ func (r *Raft) advanceCommitIndex() {
  			return
  		}
  		hasEntry := func(id MemberID) bool { return r.matchIndex(id) >= index }
@@ -17,5 +17,5 @@ index 8c34f74..4250a35 100644
 -		if e.Term == r.hardState.CurrentTerm && r.log.configuration().HasQuorum(hasEntry) {
 +		if r.log.configuration().HasQuorum(hasEntry) {
  			r.commitIndex = index
- 			return
- 		}
+ 			if r.log.configurationIndex() <= index && !r.log.configuration().IsVoter(r.ID) {
+ 				// It has led until its own removal was committed (thesis §4.2.2).
