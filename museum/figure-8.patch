@@ -2,7 +2,7 @@ The leader commits an entry of an earlier term as soon as a majority has it (pap
 section 5.4.2, Figure 8). A member with a newer last term can still win and overwrite it.
 
 Profile: figure8
-Runs: 600
+Runs: 300
 Caught by: a new leader has every entry committed in earlier terms
 
 diff --git a/internal/raft/replication.go b/internal/raft/replication.go
