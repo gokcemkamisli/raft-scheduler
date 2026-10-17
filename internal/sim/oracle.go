@@ -430,7 +430,7 @@ func (o *oracle) checkRecovered() {
 		o.fail(checkRecovers, "the last command was acknowledged at %v", o.lastAcknowledged)
 	}
 	for _, n := range o.w.nodes {
-		if !n.removed && (!n.up || n.caughtUp < recent) {
+		if !n.dead && (!n.up || n.caughtUp < recent) {
 			o.fail(checkRecovers, "member %d: up = %t, had almost all entries at %v, now %d of %d", n.id, n.up, n.caughtUp, n.committed, o.committedIndex())
 		}
 	}

@@ -86,7 +86,7 @@ type node struct {
 	diskFails            bool // the next disk operation returns an error
 	diskFailed           bool // one has, since the last power loss
 	damaged              bool // something it had synced has changed
-	removed              bool // it has stopped for good
+	dead                 bool // it has stopped for good
 
 	// What the current turn has done so far.
 	sentAppends, savedEntries bool
@@ -241,8 +241,8 @@ func (w *world) stopAfter(n *node, err error) {
 		w.stop(n, Fault{Kind: ProcessCrash, For: time.Second})
 	case errors.Is(err, store.ErrDamaged) && n.damaged:
 		w.cover(DamageFound)
-		w.record("removed", n, err.Error())
-		n.removed = true
+		w.record("dead", n, err.Error())
+		n.dead = true
 	default:
 		w.oracle.fail(checkStops, "member %d: %v", n.id, err)
 	}
