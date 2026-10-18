@@ -67,36 +67,61 @@ func New(settings Settings, s Service) *Sessions {
 	return &Sessions{settings: settings, service: s, open: map[uint64]session{}, count: map[Owner]int{}}
 }
 
+// Kind says what a Request does. The functions below describe each kind.
+type Kind byte
+
+// The kinds of requests.
 const (
-	kindOpen byte = iota + 1
-	kindClose
-	kindCommand
-	kindExpire
+	KindOpen Kind = iota + 1
+	KindClose
+	KindCommand
+	KindExpire
+	KindUnnumbered
 )
 
 // headerSize is the size of the kind, the session and seq.
 const headerSize = 1 + 8 + 8
 
 // Open returns the request for a new session. A repeated one opens another session.
-func Open(o Owner) []byte { return encode(kindOpen, 0, 0, []byte{byte(o)}) }
+func Open(o Owner) []byte { return encode(KindOpen, 0, 0, []byte{byte(o)}) }
 
 // Close returns the request to end a session. If it is repeated, the answer is Expired.
-func Close(session uint64) []byte { return encode(kindClose, session, 0, nil) }
+func Close(session uint64) []byte { return encode(KindClose, session, 0, nil) }
 
 // Command returns the request to run a command. The first one of a session has seq 1,
 // each new one the next number, and a repeated one the same.
 func Command(session, seq uint64, command []byte) []byte {
-	return encode(kindCommand, session, seq, command)
+	return encode(KindCommand, session, seq, command)
 }
 
 // Expire returns the request to end a session that has been idle for too long. Only the
 // leader measures that.
-func Expire(t Timer) []byte { return encode(kindExpire, t.Session, t.Activity, nil) }
+func Expire(t Timer) []byte { return encode(KindExpire, t.Session, t.Activity, nil) }
 
-func encode(kind byte, session, seq uint64, rest []byte) []byte {
-	b := binary.BigEndian.AppendUint64([]byte{kind}, session)
+// Unnumbered returns the request to run a command outside of any session. It may run more
+// than once.
+func Unnumbered(command []byte) []byte { return encode(KindUnnumbered, 0, 0, command) }
+
+func encode(kind Kind, session, seq uint64, rest []byte) []byte {
+	b := binary.BigEndian.AppendUint64([]byte{byte(kind)}, session)
 	b = binary.BigEndian.AppendUint64(b, seq)
 	return append(b, rest...)
+}
+
+// Request is a decoded request.
+type Request struct {
+	Kind         Kind
+	Session, Seq uint64
+	Rest         []byte // the command, or for KindOpen the Owner
+}
+
+// DecodeRequest reads what one of the functions above has returned. It reports false for
+// anything too short to be one.
+func DecodeRequest(b []byte) (Request, bool) {
+	if len(b) < headerSize {
+		return Request{}, false
+	}
+	return Request{Kind(b[0]), binary.BigEndian.Uint64(b[1:]), binary.BigEndian.Uint64(b[9:]), b[headerSize:]}, true
 }
 
 // Status says what became of a request.
@@ -135,28 +160,31 @@ func DecodeAnswer(b []byte) Answer {
 // Apply runs a request, unless it has run before, and returns the encoded Answer. It
 // accepts any bytes: a panic would stop every member, and again after each restart.
 func (s *Sessions) Apply(index uint64, request []byte) []byte {
-	if len(request) < headerSize {
+	r, ok := DecodeRequest(request)
+	if !ok {
 		return Answer{Status: Malformed}.encode()
 	}
-	kind, id, seq, command := request[0], binary.BigEndian.Uint64(request[1:]), binary.BigEndian.Uint64(request[9:]), request[headerSize:]
+	kind, id, seq := r.Kind, r.Session, r.Seq
 	current, ok := s.open[id]
 	switch {
-	case kind == kindOpen:
-		return s.openSession(index, command).encode()
+	case kind == KindOpen:
+		return s.openSession(index, r.Rest).encode()
+	case kind == KindUnnumbered:
+		return Answer{Status: Done, Result: s.service.Apply(index, r.Rest)}.encode()
 	case !ok:
 		return Answer{Status: Expired, Session: id}.encode()
-	case kind == kindExpire && seq != current.activity:
+	case kind == KindExpire && seq != current.activity:
 		return Answer{Status: Superseded, Session: id}.encode()
-	case kind == kindExpire, kind == kindClose:
+	case kind == KindExpire, kind == KindClose:
 		delete(s.open, id)
 		s.count[current.owner]--
 		return Answer{Status: Done, Session: id}.encode()
-	case kind != kindCommand || seq == 0:
+	case kind != KindCommand || seq == 0:
 		return Answer{Status: Malformed, Session: id}.encode()
 	case seq < current.seq:
 		return Answer{Status: Superseded, Session: id}.encode()
 	case seq > current.seq || len(current.result) == 0:
-		current.seq, current.result = seq, s.service.Apply(index, command)
+		current.seq, current.result = seq, s.service.Apply(index, r.Rest)
 		s.touch(index, id, current)
 	}
 	return Answer{Status: Done, Session: id, Result: current.result}.encode()
@@ -188,6 +216,13 @@ func (s *Sessions) touch(index, id uint64, changed session) {
 	changed.activity = index
 	s.open[id] = changed
 	s.newTimers = append(s.newTimers, Timer{id, index})
+}
+
+// Settled reports whether a command would be answered without running, because it has
+// run, or because its session has ended or moved on.
+func (s *Sessions) Settled(id, seq uint64) bool {
+	current, ok := s.open[id]
+	return !ok || seq < current.seq || seq == current.seq && len(current.result) > 0
 }
 
 func (s *Sessions) ids() []uint64 { return slices.Sorted(maps.Keys(s.open)) }

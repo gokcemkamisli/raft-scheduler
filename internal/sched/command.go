@@ -13,110 +13,113 @@ type TaskSpec struct {
 	MaxResultBytes int // also bounds the error message of a failed attempt
 }
 
-type commandKind byte
+// CommandKind says what a Command does. The functions below describe each kind.
+type CommandKind byte
 
+// The kinds of commands.
 const (
-	submitWorkflow commandKind = iota + 1
-	cancelWorkflow
-	claimTask
-	renewLease
-	completeTask
-	timerFired
+	Submit CommandKind = iota + 1
+	Cancel
+	Claim
+	Renew
+	Complete
+	Fire
 )
 
-// command is a decoded command. Each kind uses only some of the fields.
-type command struct {
-	kind     commandKind
-	tasks    []TaskSpec
-	workflow uint64
-	types    []string
-	token    uint64
-	success  bool
-	result   []byte
-	timer    Timer
+// Command is a decoded command.
+type Command struct {
+	Kind     CommandKind
+	Tasks    []TaskSpec // of Submit
+	Workflow uint64     // of Cancel
+	Types    []string   // of Claim
+	Token    uint64     // of Renew and Complete
+	Success  bool       // of Complete
+	Result   []byte     // of Complete
+	Timer    Timer      // of Fire
 }
 
 // SubmitWorkflow creates a workflow. Its ID is in the Result.
 func SubmitWorkflow(tasks []TaskSpec) []byte {
-	return command{kind: submitWorkflow, tasks: tasks}.encode()
+	return Command{Kind: Submit, Tasks: tasks}.encode()
 }
 
 // CancelWorkflow ends a workflow that is running.
 func CancelWorkflow(id uint64) []byte {
-	return command{kind: cancelWorkflow, workflow: id}.encode()
+	return Command{Kind: Cancel, Workflow: id}.encode()
 }
 
 // ClaimTask leases the task of one of the types that has been ready for longest. The
 // Result holds the task and the token of the lease.
-func ClaimTask(types []string) []byte { return command{kind: claimTask, types: types}.encode() }
+func ClaimTask(types []string) []byte { return Command{Kind: Claim, Types: types}.encode() }
 
 // RenewLease starts the time of a lease again.
-func RenewLease(token uint64) []byte { return command{kind: renewLease, token: token}.encode() }
+func RenewLease(token uint64) []byte { return Command{Kind: Renew, Token: token}.encode() }
 
 // CompleteTask ends the attempt that holds a lease. The result of a failed attempt is an
 // error message.
 func CompleteTask(token uint64, success bool, result []byte) []byte {
-	return command{kind: completeTask, token: token, success: success, result: result}.encode()
+	return Command{Kind: Complete, Token: token, Success: success, Result: result}.encode()
 }
 
 // TimerFired says that the time of an armed timer has passed. Only the leader measures it.
-func TimerFired(t Timer) []byte { return command{kind: timerFired, timer: t}.encode() }
+func TimerFired(t Timer) []byte { return Command{Kind: Fire, Timer: t}.encode() }
 
-func (c command) encode() []byte {
+func (c Command) encode() []byte {
 	var e encoder
-	e.byte(byte(c.kind))
-	switch c.kind {
-	case submitWorkflow:
-		e.int(len(c.tasks))
-		for _, t := range c.tasks {
+	e.byte(byte(c.Kind))
+	switch c.Kind {
+	case Submit:
+		e.int(len(c.Tasks))
+		for _, t := range c.Tasks {
 			t.encodeSpec(&e)
 		}
-	case cancelWorkflow:
-		e.uint(c.workflow)
-	case claimTask:
-		e.int(len(c.types))
-		for _, t := range c.types {
+	case Cancel:
+		e.uint(c.Workflow)
+	case Claim:
+		e.int(len(c.Types))
+		for _, t := range c.Types {
 			e.string(t)
 		}
-	case renewLease:
-		e.uint(c.token)
-	case completeTask:
-		e.uint(c.token)
-		e.bool(c.success)
-		e.bytes(c.result)
-	case timerFired:
-		e.byte(byte(c.timer.Kind))
-		e.uint(c.timer.ID)
-		e.int(c.timer.Task)
-		e.uint(c.timer.Version)
+	case Renew:
+		e.uint(c.Token)
+	case Complete:
+		e.uint(c.Token)
+		e.bool(c.Success)
+		e.bytes(c.Result)
+	case Fire:
+		e.byte(byte(c.Timer.Kind))
+		e.uint(c.Timer.ID)
+		e.int(c.Timer.Task)
+		e.uint(c.Timer.Version)
 	default:
-		panic(fmt.Sprintf("sched: unknown command %d", c.kind))
+		panic(fmt.Sprintf("sched: unknown command %d", c.Kind))
 	}
 	return e
 }
 
-func decodeCommand(b []byte) (command, error) {
+// DecodeCommand reads what one of the functions above has returned.
+func DecodeCommand(b []byte) (Command, error) {
 	d := decoder{rest: b}
-	c := command{kind: commandKind(d.byte())}
-	switch c.kind {
-	case submitWorkflow:
+	c := Command{Kind: CommandKind(d.byte())}
+	switch c.Kind {
+	case Submit:
 		for range d.length() {
-			c.tasks = append(c.tasks, decodeTaskSpec(&d))
+			c.Tasks = append(c.Tasks, decodeTaskSpec(&d))
 		}
-	case cancelWorkflow:
-		c.workflow = d.uint()
-	case claimTask:
+	case Cancel:
+		c.Workflow = d.uint()
+	case Claim:
 		for range d.length() {
-			c.types = append(c.types, d.string())
+			c.Types = append(c.Types, d.string())
 		}
-	case renewLease:
-		c.token = d.uint()
-	case completeTask:
-		c.token, c.success, c.result = d.uint(), d.bool(), d.bytes()
-	case timerFired:
-		c.timer = Timer{Kind: TimerKind(d.byte()), ID: d.uint(), Task: d.int(), Version: d.uint()}
+	case Renew:
+		c.Token = d.uint()
+	case Complete:
+		c.Token, c.Success, c.Result = d.uint(), d.bool(), d.bytes()
+	case Fire:
+		c.Timer = Timer{Kind: TimerKind(d.byte()), ID: d.uint(), Task: d.int(), Version: d.uint()}
 	default:
-		return command{}, errMalformed
+		return Command{}, errMalformed
 	}
 	return c, d.end()
 }

@@ -111,23 +111,25 @@ const (
 	TaskCancelled
 )
 
-type workflow struct {
-	id    uint64 // index of the entry that submitted it
-	state WorkflowState
-	tasks []task
+// Workflow is a workflow with the tasks in the order in which they were submitted.
+type Workflow struct {
+	ID    uint64 // index of the entry that submitted it
+	State WorkflowState
+	Tasks []Task
 }
 
-type task struct {
+// Task is a task of a workflow. Its payload and result are never modified, only replaced.
+type Task struct {
 	TaskSpec
-	state      TaskState
-	attempts   int    // begun so far
-	readySince uint64 // index of the entry that made it ready
-	token      uint64 // of the current or last lease
-	renewals   uint64 // of that lease
-	result     []byte // or the error message of the last failed attempt
+	State      TaskState
+	Attempts   int    // begun so far
+	ReadySince uint64 // index of the entry that made it ready
+	Token      uint64 // of the current or last lease
+	Renewals   uint64 // of that lease
+	Result     []byte // or the error message of the last failed attempt
 }
 
-func (t *task) finished() bool { return t.state >= TaskSucceeded }
+func (t *Task) finished() bool { return t.State >= TaskSucceeded }
 
 // taskRef names a task for as long as its workflow exists.
 type taskRef struct {
@@ -138,7 +140,7 @@ type taskRef struct {
 // Scheduler holds all workflows. Its methods must not be called concurrently.
 type Scheduler struct {
 	settings  Settings
-	workflows map[uint64]*workflow
+	workflows map[uint64]*Workflow
 
 	// All below follows from the workflows. It exists to find things quickly.
 	used   int                  // bytes, see cost
@@ -150,33 +152,33 @@ type Scheduler struct {
 
 // New returns a scheduler without workflows.
 func New(s Settings) *Scheduler {
-	return &Scheduler{settings: s, workflows: map[uint64]*workflow{}, ready: map[string][]taskRef{}, leases: map[uint64]taskRef{}}
+	return &Scheduler{settings: s, workflows: map[uint64]*Workflow{}, ready: map[string][]taskRef{}, leases: map[uint64]taskRef{}}
 }
 
-func (s *Scheduler) task(ref taskRef) *task { return &s.workflows[ref.workflow].tasks[ref.position] }
+func (s *Scheduler) task(ref taskRef) *Task { return &s.workflows[ref.workflow].Tasks[ref.position] }
 
 // Apply runs the command of the log entry at index and returns the encoded Result. It
 // returns nil if a claim has found nothing. It accepts any bytes.
 func (s *Scheduler) Apply(index uint64, b []byte) []byte {
-	c, err := decodeCommand(b)
+	c, err := DecodeCommand(b)
 	if err != nil {
 		return Result{Status: Invalid}.encode()
 	}
-	switch c.kind {
-	case submitWorkflow:
-		return s.submit(index, c.tasks).encode()
-	case cancelWorkflow:
-		return s.cancel(c.workflow).encode()
-	case claimTask:
-		return s.claim(index, c.types)
-	case renewLease:
-		return s.renew(c.token).encode()
-	case completeTask:
+	switch c.Kind {
+	case Submit:
+		return s.submit(index, c.Tasks).encode()
+	case Cancel:
+		return s.cancel(c.Workflow).encode()
+	case Claim:
+		return s.claim(index, c.Types)
+	case Renew:
+		return s.renew(c.Token).encode()
+	case Complete:
 		return s.complete(index, c).encode()
-	case timerFired:
-		return s.fire(index, c.timer).encode()
+	case Fire:
+		return s.fire(index, c.Timer).encode()
 	default:
-		panic(fmt.Sprintf("sched: unknown command %d", c.kind))
+		panic(fmt.Sprintf("sched: unknown command %d", c.Kind))
 	}
 }
 
@@ -184,32 +186,32 @@ func (s *Scheduler) submit(index uint64, specs []TaskSpec) Result {
 	if s.settings.Validate(specs) != nil {
 		return Result{Status: Invalid}
 	}
-	w := &workflow{id: index, state: WorkflowRunning}
+	w := &Workflow{ID: index, State: WorkflowRunning}
 	for _, spec := range specs {
-		w.tasks = append(w.tasks, task{TaskSpec: spec, state: TaskBlocked})
+		w.Tasks = append(w.Tasks, Task{TaskSpec: spec, State: TaskBlocked})
 	}
 	if s.used+w.cost() > s.settings.TotalBytes {
 		return Result{Status: OverCapacity}
 	}
 	s.used += w.cost()
-	s.workflows[w.id] = w
+	s.workflows[w.ID] = w
 	s.unblock(index, w)
-	return Result{Status: OK, Workflow: w.id}
+	return Result{Status: OK, Workflow: w.ID}
 }
 
 // unblock makes the tasks ready whose dependencies have all succeeded.
-func (s *Scheduler) unblock(index uint64, w *workflow) {
-	for i := range w.tasks {
-		unfinished := func(d int) bool { return w.tasks[d].state != TaskSucceeded }
-		if w.tasks[i].state == TaskBlocked && !slices.ContainsFunc(w.tasks[i].Dependencies, unfinished) {
-			s.makeReady(index, taskRef{w.id, i})
+func (s *Scheduler) unblock(index uint64, w *Workflow) {
+	for i := range w.Tasks {
+		unfinished := func(d int) bool { return w.Tasks[d].State != TaskSucceeded }
+		if w.Tasks[i].State == TaskBlocked && !slices.ContainsFunc(w.Tasks[i].Dependencies, unfinished) {
+			s.makeReady(index, taskRef{w.ID, i})
 		}
 	}
 }
 
 func (s *Scheduler) makeReady(index uint64, ref taskRef) {
 	t := s.task(ref)
-	t.state, t.readySince = TaskReady, index
+	t.State, t.ReadySince = TaskReady, index
 	s.ready[t.Type] = append(s.ready[t.Type], ref)
 }
 
@@ -218,7 +220,7 @@ func (s *Scheduler) cancel(id uint64) Result {
 	switch {
 	case w == nil:
 		return Result{Status: NotFound}
-	case w.state != WorkflowRunning:
+	case w.State != WorkflowRunning:
 		return Result{Status: NotRunning}
 	}
 	s.end(w, WorkflowCancelled)
@@ -226,25 +228,25 @@ func (s *Scheduler) cancel(id uint64) Result {
 }
 
 // end finishes a workflow and gives up the tasks that have not finished.
-func (s *Scheduler) end(w *workflow, state WorkflowState) {
+func (s *Scheduler) end(w *Workflow, state WorkflowState) {
 	before := w.cost()
-	w.state = state
-	for i := range w.tasks {
-		t := &w.tasks[i]
+	w.State = state
+	for i := range w.Tasks {
+		t := &w.Tasks[i]
 		if t.finished() {
 			continue
 		}
-		switch t.state {
+		switch t.State {
 		case TaskReady:
-			s.removeReady(taskRef{w.id, i})
+			s.removeReady(taskRef{w.ID, i})
 		case TaskLeased:
-			delete(s.leases, t.token)
+			delete(s.leases, t.Token)
 		case TaskBlocked, TaskBackoff, TaskSucceeded, TaskFailed, TaskCancelled:
 		}
-		t.state = TaskCancelled
+		t.State = TaskCancelled
 	}
 	s.used += w.cost() - before
-	s.arm(Timer{Kind: RetentionOver, ID: w.id})
+	s.arm(Timer{Kind: RetentionOver, ID: w.ID})
 }
 
 func (s *Scheduler) removeReady(ref taskRef) {
@@ -270,18 +272,32 @@ func (s *Scheduler) oldestReady(types []string) (oldest taskRef, ok bool) {
 
 func (s *Scheduler) compareReady(a, b taskRef) int {
 	return cmp.Or(
-		cmp.Compare(s.task(a).readySince, s.task(b).readySince),
+		cmp.Compare(s.task(a).ReadySince, s.task(b).ReadySince),
 		cmp.Compare(a.workflow, b.workflow), cmp.Compare(a.position, b.position))
 }
 
-// HasReady reports whether a claim for one of the types would find a task.
-func (s *Scheduler) HasReady(types []string) bool {
-	_, ok := s.oldestReady(types)
-	return ok
+// Ready returns how many tasks of a type wait for a worker.
+func (s *Scheduler) Ready(name string) int { return len(s.ready[name]) }
+
+// Workflow returns a workflow, or false if there is none with this ID.
+func (s *Scheduler) Workflow(id uint64) (Workflow, bool) {
+	w := s.workflows[id]
+	if w == nil {
+		return Workflow{}, false
+	}
+	return Workflow{ID: w.ID, State: w.State, Tasks: slices.Clone(w.Tasks)}, true
+}
+
+// ValidateTypes reports why a claim could never be accepted.
+func ValidateTypes(types []string) error {
+	if len(types) == 0 || len(types) > maxTypes {
+		return fmt.Errorf("%d task types, want 1 to %d", len(types), maxTypes)
+	}
+	return nil
 }
 
 func (s *Scheduler) claim(index uint64, types []string) []byte {
-	if len(types) == 0 || len(types) > maxTypes {
+	if ValidateTypes(types) != nil {
 		return Result{Status: Invalid}.encode()
 	}
 	ref, ok := s.oldestReady(types)
@@ -290,11 +306,11 @@ func (s *Scheduler) claim(index uint64, types []string) []byte {
 	}
 	s.removeReady(ref)
 	t := s.task(ref)
-	t.state, t.token, t.renewals = TaskLeased, index, 0
-	t.attempts++
-	s.leases[t.token] = ref
-	s.arm(Timer{Kind: LeaseExpired, ID: t.token}, Timer{Kind: AttemptExpired, ID: t.token})
-	return Result{Status: OK, Workflow: ref.workflow, Task: ref.position, Token: t.token}.encode()
+	t.State, t.Token, t.Renewals = TaskLeased, index, 0
+	t.Attempts++
+	s.leases[t.Token] = ref
+	s.arm(Timer{Kind: LeaseExpired, ID: t.Token}, Timer{Kind: AttemptExpired, ID: t.Token})
+	return Result{Status: OK, Workflow: ref.workflow, Task: ref.position, Token: t.Token}.encode()
 }
 
 func (s *Scheduler) renew(token uint64) Result {
@@ -303,28 +319,28 @@ func (s *Scheduler) renew(token uint64) Result {
 		return Result{Status: StaleLease}
 	}
 	t := s.task(ref)
-	t.renewals++
-	s.arm(Timer{Kind: LeaseExpired, ID: token, Version: t.renewals})
+	t.Renewals++
+	s.arm(Timer{Kind: LeaseExpired, ID: token, Version: t.Renewals})
 	return Result{Status: OK}
 }
 
 // complete is where fencing happens: only the lease that is active now can end the attempt.
-func (s *Scheduler) complete(index uint64, c command) Result {
-	ref, ok := s.leases[c.token]
+func (s *Scheduler) complete(index uint64, c Command) Result {
+	ref, ok := s.leases[c.Token]
 	if !ok {
 		return Result{Status: StaleLease}
 	}
 	t := s.task(ref)
 	switch {
-	case !c.success:
-		s.endAttempt(ref, c.result)
-	case len(c.result) > t.MaxResultBytes:
+	case !c.Success:
+		s.endAttempt(ref, c.Result)
+	case len(c.Result) > t.MaxResultBytes:
 		// Another attempt would most likely return as much. A refusal would leave the task
 		// running for good.
-		t.attempts = t.MaxAttempts
+		t.Attempts = t.MaxAttempts
 		s.endAttempt(ref, []byte("the result is larger than the task allows"))
 	default:
-		s.succeed(index, ref, c.result)
+		s.succeed(index, ref, c.Result)
 	}
 	return Result{Status: OK}
 }
@@ -332,10 +348,10 @@ func (s *Scheduler) complete(index uint64, c command) Result {
 func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
 	w, t := s.workflows[ref.workflow], s.task(ref)
 	before := t.cost()
-	delete(s.leases, t.token)
-	t.state, t.result = TaskSucceeded, slices.Clone(result)
+	delete(s.leases, t.Token)
+	t.State, t.Result = TaskSucceeded, slices.Clone(result)
 	s.used += t.cost() - before
-	if slices.ContainsFunc(w.tasks, func(t task) bool { return t.state != TaskSucceeded }) {
+	if slices.ContainsFunc(w.Tasks, func(t Task) bool { return t.State != TaskSucceeded }) {
 		s.unblock(index, w)
 	} else {
 		s.end(w, WorkflowSucceeded)
@@ -346,15 +362,15 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
 // next one, or its workflow fails.
 func (s *Scheduler) endAttempt(ref taskRef, message []byte) {
 	w, t := s.workflows[ref.workflow], s.task(ref)
-	delete(s.leases, t.token)
-	t.result = slices.Clone(message[:min(len(message), t.MaxResultBytes)])
-	if t.attempts < t.MaxAttempts {
-		t.state = TaskBackoff
-		s.arm(Timer{Kind: BackoffOver, ID: ref.workflow, Task: ref.position, Version: uint64(t.attempts)})
+	delete(s.leases, t.Token)
+	t.Result = slices.Clone(message[:min(len(message), t.MaxResultBytes)])
+	if t.Attempts < t.MaxAttempts {
+		t.State = TaskBackoff
+		s.arm(Timer{Kind: BackoffOver, ID: ref.workflow, Task: ref.position, Version: uint64(t.Attempts)})
 		return
 	}
 	before := t.cost()
-	t.state = TaskFailed
+	t.State = TaskFailed
 	s.used += t.cost() - before
 	s.end(w, WorkflowFailed)
 }
@@ -367,23 +383,23 @@ func (s *Scheduler) remove(id uint64) {
 // cost returns the bytes that are charged for a workflow. While a task can still get a
 // result, the space for the largest one is reserved. So a completion always fits, and
 // finished work never waits for room.
-func (w *workflow) cost() int {
+func (w *Workflow) cost() int {
 	sum := workflowOverhead
-	for i := range w.tasks {
-		sum += w.tasks[i].cost()
+	for i := range w.Tasks {
+		sum += w.Tasks[i].cost()
 	}
 	return sum
 }
 
-func (t *task) cost() int {
+func (t *Task) cost() int {
 	result := t.MaxResultBytes
 	if t.finished() {
-		result = len(t.result)
+		result = len(t.Result)
 	}
 	return taskOverhead + len(t.Type) + len(t.Payload) + 8*len(t.Dependencies) + result
 }
 
-func (s *Scheduler) sortedWorkflows() (sorted []*workflow) {
+func (s *Scheduler) sortedWorkflows() (sorted []*Workflow) {
 	for _, id := range slices.Sorted(maps.Keys(s.workflows)) {
 		sorted = append(sorted, s.workflows[id])
 	}

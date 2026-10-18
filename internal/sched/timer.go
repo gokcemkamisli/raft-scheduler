@@ -34,19 +34,19 @@ func (s *Scheduler) Duration(t Timer) (time.Duration, bool) {
 	switch t.Kind {
 	case LeaseExpired:
 		ref, ok := s.leases[t.ID]
-		return s.settings.LeaseDuration, ok && t == Timer{Kind: LeaseExpired, ID: t.ID, Version: s.task(ref).renewals}
+		return s.settings.LeaseDuration, ok && t == Timer{Kind: LeaseExpired, ID: t.ID, Version: s.task(ref).Renewals}
 	case AttemptExpired:
 		_, ok := s.leases[t.ID]
 		return s.settings.AttemptDuration, ok && t == Timer{Kind: AttemptExpired, ID: t.ID}
 	case BackoffOver:
 		w := s.workflows[t.ID]
-		if w == nil || t.Task < 0 || t.Task >= len(w.tasks) || w.tasks[t.Task].state != TaskBackoff || t.Version != uint64(w.tasks[t.Task].attempts) {
+		if w == nil || t.Task < 0 || t.Task >= len(w.Tasks) || w.Tasks[t.Task].State != TaskBackoff || t.Version != uint64(w.Tasks[t.Task].Attempts) {
 			return 0, false
 		}
-		return s.settings.backoff(w.tasks[t.Task].attempts), true
+		return s.settings.backoff(w.Tasks[t.Task].Attempts), true
 	case RetentionOver:
 		w := s.workflows[t.ID]
-		return s.settings.Retention, w != nil && w.state != WorkflowRunning && t == Timer{Kind: RetentionOver, ID: t.ID}
+		return s.settings.Retention, w != nil && w.State != WorkflowRunning && t == Timer{Kind: RetentionOver, ID: t.ID}
 	}
 	return 0, false
 }
@@ -95,15 +95,15 @@ func (s *Scheduler) TakeNew() []Timer {
 // Armed returns every armed timer.
 func (s *Scheduler) Armed() (timers []Timer) {
 	for _, w := range s.sortedWorkflows() {
-		if w.state != WorkflowRunning {
-			timers = append(timers, Timer{Kind: RetentionOver, ID: w.id})
+		if w.State != WorkflowRunning {
+			timers = append(timers, Timer{Kind: RetentionOver, ID: w.ID})
 		}
-		for i := range w.tasks {
-			switch t := &w.tasks[i]; t.state {
+		for i := range w.Tasks {
+			switch t := &w.Tasks[i]; t.State {
 			case TaskLeased:
-				timers = append(timers, Timer{Kind: LeaseExpired, ID: t.token, Version: t.renewals}, Timer{Kind: AttemptExpired, ID: t.token})
+				timers = append(timers, Timer{Kind: LeaseExpired, ID: t.Token, Version: t.Renewals}, Timer{Kind: AttemptExpired, ID: t.Token})
 			case TaskBackoff:
-				timers = append(timers, Timer{Kind: BackoffOver, ID: w.id, Task: i, Version: uint64(t.attempts)})
+				timers = append(timers, Timer{Kind: BackoffOver, ID: w.ID, Task: i, Version: uint64(t.Attempts)})
 			case TaskBlocked, TaskReady, TaskSucceeded, TaskFailed, TaskCancelled:
 			}
 		}

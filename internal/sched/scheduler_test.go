@@ -17,7 +17,9 @@ import (
 type log struct {
 	*testing.T
 	*Scheduler
-	index uint64
+	index  uint64
+	begun  []Timer // by the last command
+	timers []Timer // that were ever begun and are still armed
 }
 
 func newLog(t *testing.T, s Settings) *log { return &log{T: t, Scheduler: New(s), index: 1} }
@@ -61,31 +63,37 @@ func (l *log) check() {
 	l.Helper()
 	restored := New(Settings{})
 	restored.Restore(l.Snapshot())
-	options := cmp.Options{cmp.AllowUnexported(Scheduler{}, workflow{}, task{}, taskRef{}), cmpopts.EquateEmpty(), cmpopts.IgnoreFields(Scheduler{}, "newTimers")}
+	options := cmp.Options{cmp.AllowUnexported(Scheduler{}, taskRef{}), cmpopts.EquateEmpty(), cmpopts.IgnoreFields(Scheduler{}, "newTimers")}
 	if diff := cmp.Diff(restored, l.Scheduler, options); diff != "" {
 		l.Fatalf("index %d: the scheduler differs from its restored snapshot (-restored +got):\n%s", l.index, diff)
 	}
 	if l.used > l.settings.TotalBytes {
 		l.Fatalf("index %d: %d bytes used of %d", l.index, l.used, l.settings.TotalBytes)
 	}
-	for _, timer := range l.Armed() {
-		if _, ok := l.Duration(timer); !ok {
-			l.Fatalf("index %d: %+v is listed as armed, but is not", l.index, timer)
-		}
+	// The leader hears of each timer when it begins. A new leader asks for all at once and
+	// must get the same ones.
+	l.begun = l.TakeNew()
+	l.timers = slices.DeleteFunc(append(l.timers, l.begun...), func(timer Timer) bool {
+		_, armed := l.Duration(timer)
+		return !armed
+	})
+	byName := cmpopts.SortSlices(func(a, b Timer) bool { return fmt.Sprint(a) < fmt.Sprint(b) })
+	if diff := cmp.Diff(l.timers, l.Armed(), byName, cmpopts.EquateEmpty()); diff != "" {
+		l.Fatalf("index %d: armed timers (-begun +listed):\n%s", l.index, diff)
 	}
 }
 
 func (l *log) states(id uint64) (states []TaskState) {
-	for _, t := range l.workflows[id].tasks {
-		states = append(states, t.state)
+	for _, t := range l.workflows[id].Tasks {
+		states = append(states, t.State)
 	}
 	return states
 }
 
 func (l *log) wantStates(id uint64, workflow WorkflowState, tasks ...TaskState) {
 	l.Helper()
-	if diff := cmp.Diff(tasks, l.states(id)); diff != "" || l.workflows[id].state != workflow {
-		l.Fatalf("workflow is in state %d, want %d; tasks (-want +got):\n%s", l.workflows[id].state, workflow, diff)
+	if diff := cmp.Diff(tasks, l.states(id)); diff != "" || l.workflows[id].State != workflow {
+		l.Fatalf("workflow is in state %d, want %d; tasks (-want +got):\n%s", l.workflows[id].State, workflow, diff)
 	}
 }
 
@@ -129,8 +137,8 @@ func TestClaimTakesTheTaskThatHasBeenReadyForLongest(t *testing.T) {
 			t.Errorf("claimed a task of workflow %d, want %d", r.Workflow, want)
 		}
 	}
-	if l.HasReady([]string{"a"}) || !l.HasReady([]string{"a", "other"}) {
-		t.Error("HasReady does not say what a claim would find")
+	if l.Ready("a") != 0 || l.Ready("other") != 1 {
+		t.Errorf("%d and %d tasks are ready, want 0 and 1", l.Ready("a"), l.Ready("other"))
 	}
 }
 
@@ -209,7 +217,7 @@ func TestTaskFailsAfterItsLastAttempt(t *testing.T) {
 	}
 	l.wantStates(id, WorkflowFailed, TaskFailed, TaskSucceeded, TaskCancelled, TaskCancelled)
 	l.want(CompleteTask(other, true, nil), StaleLease)
-	if got := string(l.workflows[id].tasks[0].result); got != "broken" {
+	if got := string(l.workflows[id].Tasks[0].Result); got != "broken" {
 		t.Errorf("error of the failed task = %q, want that of its last attempt", got)
 	}
 	l.want(CancelWorkflow(id), NotRunning)
@@ -228,7 +236,7 @@ func TestResultThatIsTooLargeFailsTheTask(t *testing.T) {
 
 	id = l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
 	l.want(CompleteTask(l.want(claim(), OK).Token, false, make([]byte, 51)), OK)
-	if got := len(l.workflows[id].tasks[0].result); got != 50 {
+	if got := len(l.workflows[id].Tasks[0].Result); got != 50 {
 		t.Errorf("error message of %d bytes is kept, want 50", got)
 	}
 }
@@ -338,7 +346,7 @@ func TestEveryWaitArmsATimer(t *testing.T) {
 	l := newLog(t, small())
 	want := func(timers ...Timer) {
 		t.Helper()
-		if diff := cmp.Diff(timers, l.TakeNew()); diff != "" {
+		if diff := cmp.Diff(timers, l.begun); diff != "" {
 			t.Fatalf("new timers (-want +got):\n%s", diff)
 		}
 	}

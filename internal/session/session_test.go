@@ -106,6 +106,10 @@ func TestCommandRunsOnce(t *testing.T) {
 			{10, Open(Client), done(10, "")},
 			{11, Open(Client), Answer{Status: Full}},
 		}, ""},
+		{"a command without a session", []step{
+			{4, Unnumbered([]byte("a")), done(0, "a at 4")},
+			{5, Unnumbered([]byte("a")), done(0, "a at 5")},
+		}, "aa"},
 		{"an unknown session", []step{
 			{4, Command(9, 1, []byte("a")), Answer{Status: Expired, Session: 9}},
 		}, ""},
@@ -115,7 +119,7 @@ func TestCommandRunsOnce(t *testing.T) {
 			{6, []byte("short"), Answer{Status: Malformed}},
 			{7, nil, Answer{Status: Malformed}},
 			{8, Open(9), Answer{Status: Malformed}},
-			{9, encode(kindOpen, 0, 0, nil), Answer{Status: Malformed}},
+			{9, encode(KindOpen, 0, 0, nil), Answer{Status: Malformed}},
 		}, ""},
 	}
 	for _, tt := range tests {
@@ -166,8 +170,29 @@ func TestTimeoutStartsAgainWithEachCommand(t *testing.T) {
 	}
 }
 
+func TestSettledCommandsDoNotRunAgain(t *testing.T) {
+	j := &journal{}
+	s := New(small(), j)
+	run(t, s, []step{
+		{2, Open(Client), done(2, "")}, {3, Open(Client), done(3, "")},
+		{4, Command(2, 5, []byte("a")), done(2, "a at 4")}, {5, Command(3, 5, []byte("none")), done(3, "")},
+	})
+	for _, id := range []uint64{2, 3, 9} {
+		for seq := uint64(4); seq <= 6; seq++ {
+			settled, before := s.Settled(id, seq), len(j.commands)
+			copy := &journal{}
+			copied := New(small(), copy)
+			copied.Restore(s.Snapshot())
+			copied.Apply(6, Command(id, seq, []byte("b")))
+			if ran := len(copy.commands) > before; ran == settled {
+				t.Errorf("settled = %t for command %d of session %d, but ran = %t", settled, seq, id, ran)
+			}
+		}
+	}
+}
+
 func FuzzApplyNeverPanics(f *testing.F) {
-	for _, request := range [][]byte{Open(Client), Close(2), Command(2, 1, []byte("a")), Expire(Timer{2, 2})} {
+	for _, request := range [][]byte{Open(Client), Close(2), Command(2, 1, []byte("a")), Expire(Timer{2, 2}), Unnumbered([]byte("a"))} {
 		f.Add(request)
 	}
 	f.Fuzz(func(t *testing.T, request []byte) {

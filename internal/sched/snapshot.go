@@ -25,7 +25,7 @@ func (s *Scheduler) Restore(state []byte) {
 	restored := New(decodeSettings(&d))
 	for range d.length() {
 		w := decodeWorkflow(&d)
-		restored.workflows[w.id] = w
+		restored.workflows[w.ID] = w
 	}
 	if err := d.end(); err != nil {
 		panic(fmt.Sprintf("sched: restoring a snapshot: %v", err))
@@ -38,13 +38,13 @@ func (s *Scheduler) Restore(state []byte) {
 func (s *Scheduler) index() {
 	for _, w := range s.sortedWorkflows() {
 		s.used += w.cost()
-		for i := range w.tasks {
-			ref := taskRef{w.id, i}
-			switch t := &w.tasks[i]; t.state {
+		for i := range w.Tasks {
+			ref := taskRef{w.ID, i}
+			switch t := &w.Tasks[i]; t.State {
 			case TaskReady:
 				s.ready[t.Type] = append(s.ready[t.Type], ref)
 			case TaskLeased:
-				s.leases[t.token] = ref
+				s.leases[t.Token] = ref
 			case TaskBlocked, TaskBackoff, TaskSucceeded, TaskFailed, TaskCancelled:
 			}
 		}
@@ -73,29 +73,29 @@ func decodeSettings(d *decoder) Settings {
 	}
 }
 
-func (w *workflow) encode(e *encoder) {
-	e.uint(w.id)
-	e.byte(byte(w.state))
-	e.int(len(w.tasks))
-	for i := range w.tasks {
-		t := &w.tasks[i]
+func (w *Workflow) encode(e *encoder) {
+	e.uint(w.ID)
+	e.byte(byte(w.State))
+	e.int(len(w.Tasks))
+	for i := range w.Tasks {
+		t := &w.Tasks[i]
 		t.encodeSpec(e)
-		e.byte(byte(t.state))
-		e.int(t.attempts)
-		e.uint(t.readySince)
-		e.uint(t.token)
-		e.uint(t.renewals)
-		e.bytes(t.result)
+		e.byte(byte(t.State))
+		e.int(t.Attempts)
+		e.uint(t.ReadySince)
+		e.uint(t.Token)
+		e.uint(t.Renewals)
+		e.bytes(t.Result)
 	}
 }
 
-func decodeWorkflow(d *decoder) *workflow {
-	w := &workflow{id: d.uint(), state: WorkflowState(d.byte())}
+func decodeWorkflow(d *decoder) *Workflow {
+	w := &Workflow{ID: d.uint(), State: WorkflowState(d.byte())}
 	for range d.length() {
-		w.tasks = append(w.tasks, task{
+		w.Tasks = append(w.Tasks, Task{
 			TaskSpec: decodeTaskSpec(d),
-			state:    TaskState(d.byte()), attempts: d.int(), readySince: d.uint(),
-			token: d.uint(), renewals: d.uint(), result: d.bytes(),
+			State:    TaskState(d.byte()), Attempts: d.int(), ReadySince: d.uint(),
+			Token: d.uint(), Renewals: d.uint(), Result: d.bytes(),
 		})
 	}
 	return w

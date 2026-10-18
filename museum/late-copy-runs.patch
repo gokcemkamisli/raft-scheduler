@@ -6,17 +6,17 @@ Runs: 10
 Caught by: a command runs once, and before the later ones of its client
 
 diff --git a/internal/session/session.go b/internal/session/session.go
-index bbe8785..69e1f20 100644
+index 80c9f07..e3faae5 100644
 --- a/internal/session/session.go
 +++ b/internal/session/session.go
-@@ -153,9 +153,7 @@ func (s *Sessions) Apply(index uint64, request []byte) []byte {
+@@ -181,9 +181,7 @@ func (s *Sessions) Apply(index uint64, request []byte) []byte {
  		return Answer{Status: Done, Session: id}.encode()
- 	case kind != kindCommand || seq == 0:
+ 	case kind != KindCommand || seq == 0:
  		return Answer{Status: Malformed, Session: id}.encode()
 -	case seq < current.seq:
 -		return Answer{Status: Superseded, Session: id}.encode()
 -	case seq > current.seq || len(current.result) == 0:
 +	case seq != current.seq || len(current.result) == 0:
- 		current.seq, current.result = seq, s.service.Apply(index, command)
+ 		current.seq, current.result = seq, s.service.Apply(index, r.Rest)
  		s.touch(index, id, current)
  	}
