@@ -1,122 +1,144 @@
 package sim
 
 import (
-	"fmt"
+	"errors"
 	"math/rand/v2"
 	"time"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/replica"
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
+	"github.com/gokcemkamisli/raft-scheduler/internal/service"
 	"github.com/gokcemkamisli/raft-scheduler/internal/session"
 )
 
-const (
-	clients = 4
-	// clientPatience is how long a client waits before it tries the next member.
-	clientPatience = 300 * time.Millisecond
-)
+// patience is how long a client waits before it tries the next member. It is longer than a
+// claim waits for a task.
+const patience = pollTime + 300*time.Millisecond
 
-// client has one request outstanding, as design section 7.4 demands. It repeats the
-// request until it has an answer, but sometimes gives up on a command.
+// client speaks the session protocol of docs/design.md, section 7.4: it has one request
+// outstanding and repeats it until it has an answer.
 type client struct {
-	id       int
-	session  uint64 // 0 if it has none
-	seq      uint64
-	commands int
-	request  *request // nil if none is outstanding
-	target   int
-	patience time.Duration // when to try the next member
-	turns    uint64
-	sent     uint64
+	w       *world
+	id      int
+	owner   session.Owner
+	session uint64 // 0 if it has none
+	seq     uint64
+	current *request // nil if none is outstanding
+	target  int
+	nextTry time.Duration
+	turns   uint64
+	sent    uint64
+	// next returns the next request, or nil if there is nothing to do now.
+	next func(*rand.Rand) *request
 }
 
 type request struct {
-	data    []byte
-	command string // empty if the request opens or closes a session
-	closes  bool
+	// send hands a copy to a member, which calls the function once it has an answer.
+	send func(*node, func(error))
+	// mayGiveUp says that the client may go on without an answer.
+	mayGiveUp bool
+	// lost is called if the session has ended, so that there will never be an answer.
+	lost func()
 }
 
-func (w *world) runClient(c *client) {
-	w.after(clientInterval, func() { w.runClient(c) })
+func (c *client) run() {
+	c.w.after(clientInterval, c.run)
 	c.turns++
-	r := random(w.plan.Seed, forClients, uint64(c.id), c.turns)
+	r := random(c.w.plan.Seed, forClients, uint64(c.id), c.turns)
 	switch {
-	case c.request == nil:
-		c.request = c.next(r)
-	case w.now < c.patience:
+	case c.current == nil:
+		c.current = c.next(r)
+	case c.w.now < c.nextTry:
 		return
 	default:
-		c.target = (c.target + 1) % len(w.nodes)
-		if c.request.command != "" && r.IntN(5) == 0 {
-			c.request = c.next(r)
+		c.target = (c.target + 1) % len(c.w.nodes)
+		if c.current.mayGiveUp && r.IntN(3) == 0 {
+			c.current = c.next(r)
 		}
 	}
-	c.patience = w.now + clientPatience
+	if c.current == nil {
+		return
+	}
+	c.nextTry = c.w.now + patience
 	c.sent++
-	n, q := w.nodes[c.target], c.request
-	for _, delay := range w.travel(random(w.plan.Seed, forRequests, uint64(c.id), c.sent)) {
-		w.after(delay, func() { w.request(c, n, q) })
+	n, q := c.w.nodes[c.target], c.current
+	for _, delay := range c.w.travel(random(c.w.plan.Seed, forRequests, uint64(c.id), c.sent)) {
+		c.w.after(delay, func() { c.deliver(n, q) })
 	}
 }
 
-// request hands a member a copy of a request.
-func (w *world) request(c *client, n *node, q *request) {
+// deliver hands a member a copy of a request. The answer takes no time.
+func (c *client) deliver(n *node, q *request) {
 	if !n.up {
 		return
 	}
 	n.inbox = append(n.inbox, func() {
-		n.replica.Propose(q.data, func(answer []byte, err error) {
+		q.send(n, func(err error) {
+			if errors.Is(err, replica.ErrUnknown) {
+				c.w.cover(OutcomeUnknown)
+			}
+			if c.current != q {
+				return // It has given up on q, or another copy was faster.
+			}
 			switch err {
 			case nil:
-				w.answered(c, q, session.DecodeAnswer(answer))
-			case replica.ErrUnknown:
-				w.cover(OutcomeUnknown)
-			case raft.ErrNotLeader:
-				if c.request == q {
-					c.patience = w.now
-				}
+				c.current = nil
+			case raft.ErrNotLeader, service.ErrPollAgain:
+				c.nextTry = c.w.now
+			case service.ErrSessionExpired:
+				c.current, c.session = nil, 0
+				q.lost()
+			case replica.ErrUnknown, service.ErrTooManySessions:
+			default:
+				c.w.oracle.fail(checkSession, "client %d: %v", c.id, err)
 			}
 		})
 	})
-	w.wake(n)
+	c.w.wake(n)
 }
 
-func (c *client) next(r *rand.Rand) *request {
-	switch {
-	case c.session == 0:
-		return &request{data: session.Open(session.Client)}
-	case r.IntN(40) == 0:
-		return &request{data: session.Close(c.session), closes: true}
-	}
+func (c *client) open() *request {
+	return &request{send: func(n *node, answered func(error)) {
+		n.service.OpenSession(c.owner, func(id uint64, err error) {
+			if err == nil && c.session == 0 {
+				c.session, c.seq = id, 0
+			}
+			answered(err)
+		})
+	}}
+}
+
+func (c *client) close() *request {
+	id := c.session
+	return &request{lost: func() {}, send: func(n *node, answered func(error)) {
+		n.service.CloseSession(id, func(err error) {
+			if err == nil {
+				c.session = 0
+			}
+			answered(err)
+		})
+	}}
+}
+
+// do returns the request to run a command. If the client has not given it up, then is called
+// with the result.
+func (c *client) do(command []byte, then func(sched.Result)) *request {
 	c.seq++
-	c.commands++
-	command := fmt.Sprintf("client %d command %d", c.id, c.commands)
-	return &request{data: session.Command(c.session, c.seq, []byte(command)), command: command}
-}
-
-// answered handles the answer to q, which may be a request that the client has given up.
-func (w *world) answered(c *client, q *request, a session.Answer) {
-	w.record("answer", nil, struct {
-		Client  int
-		Command string
-		session.Answer
-	}{c.id, q.command, a})
-	if a.Status == session.Done && q.command != "" {
-		w.oracle.acknowledged(q.command, a.Result)
+	id, seq := c.session, c.seq
+	q := &request{lost: func() {}}
+	q.send = func(n *node, answered func(error)) {
+		n.service.Do(id, seq, command, func(r sched.Result, err error) {
+			if err == nil {
+				c.w.oracle.acknowledged(id, seq, r)
+				if c.current == q {
+					then(r)
+				}
+			}
+			answered(err)
+		})
 	}
-	if c.request != q {
-		return
-	}
-	if q.command != "" && a.Status != session.Done {
-		w.oracle.fail(checkSession, "client %d gets status %d for %q", c.id, a.Status, q.command)
-	}
-	c.request = nil
-	switch {
-	case q.closes:
-		c.session = 0
-	case q.command == "":
-		c.session, c.seq = a.Session, 0
-	}
+	return q
 }
 
 // runReader asks every member, because a deposed leader is the one that may answer with
@@ -127,7 +149,7 @@ func (w *world) runReader() {
 			continue
 		}
 		n.inbox = append(n.inbox, func() {
-			began, committed := n.raft.Status().Role == raft.Leader, w.oracle.committedIndex()
+			began, committed := n.replica.Leading(), w.oracle.committedIndex()
 			n.replica.Read(func(err error) {
 				applied := n.raft.Status().LastApplied
 				switch {

@@ -162,7 +162,7 @@ synced sector into zeros.
 | `internal/store` | Log segments and the snapshot file, over an `FS` | no | `internal/raft` |
 | `internal/replica` | Executes effects in the one legal order; shared by production and simulation | no | `internal/raft` `internal/store` |
 | `internal/service` | Serves clients and workers: commands, waiting claims, timers; shared by production and simulation | no | `internal/raft` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
-| `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
+| `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/server` | gRPC, metrics, process lifecycle | no | `internal/raft` `internal/store` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |
 | `internal/arch` | Tests that check this table | no | |
@@ -182,8 +182,8 @@ than an argument why it is safe.
 case, that no error is ignored, and that each suppression names its rule and reason.
 
 Three interfaces are expected, each with two real implementations: `FS` (OS,
-simulated), `Transport` (gRPC, simulated) and `StateMachine` (the scheduler, and
-a register used to test Raft before the scheduler exists).
+simulated), `Transport` (gRPC, simulated) and `StateMachine` (the sessions around the
+scheduler, and the same observed by the oracle).
 
 ### 3.1 The replica loop
 
@@ -1021,7 +1021,7 @@ Situations are named predicates over the trace. A run counts the ones it reaches
 | Disk | power loss at each kind of write, sync, rename, unlink; torn last batch; failed directory sync during an installation, then restart, then power loss; failed sync, then restart, then power loss |
 | Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered parts; **a complete older snapshot delivered after the member compacted past it**; an old `AppendEntries` for a compacted prefix; first chunk from a leader of a new term, then a crash; save with an empty log while a vote is granted |
 | Membership | leader lost with an uncommitted configuration; configuration entry truncated; leader removes itself; member restarts with its own uncommitted removal as newest entry; transfer interrupted, and its `TimeoutNow` delivered late |
-| Scheduler | expiry and renewal in flight together, in both orders; completion after reassignment; retry after failover; retry after snapshot restore; cancellation racing a completion; timer proposal from a deposed leader; abandoned command arriving after an empty claim with a higher `seq`; cluster idle for longer than the session timeout, then a new workflow; claim answered `PollAgain` by a deposed leader; claim retried after its answer was lost; claim waiting longer than several lease durations while other slots renew; submission refused for space with a second copy in the log |
+| Scheduler | expiry and renewal in flight together, in both orders; attempt that takes too long although it is renewed; completion after reassignment and after a cancellation; claim retried after its answer was lost; claim that finds nothing when it is applied; claim that waits in vain; submission refused for space, and a second copy of it; idle session that ends; too many sessions; finished workflow that is removed |
 
 Each profile weights the generator towards some of these. The campaign runner
 picks the profile for each seed; a run depends only on its own seed and profile.
@@ -1047,18 +1047,15 @@ client operation.
 | A leader uses the latest configuration in its log, and a durable snapshot has the one committed at its end. The oracle derives both from the entries, not from the member | on election, on recovery and on saving |
 | A leader steps down once its own removal is committed | after each turn |
 | Encoded state is equal at equal applied index | on apply, sampled |
-| Every accepted completion had the active lease in an independent replay of the committed commands | on apply |
-| A command runs once, before the later ones of its client, and every answer has its result | on apply, on answer |
-| Tokens grow | on apply |
+| Every request gets the answer of the **ledger**, and leaves the workflows in the same state. The ledger is a second implementation of sessions and scheduler that only has to be right: it keeps no queues, totals or tables, but looks at every workflow each time. It covers fencing, tokens, the order of claims, the budget and running once | on apply |
+| Every answer that a client gets is the result of its command | on answer |
 | A member's durable snapshot and log still cover every committed entry it has acknowledged | on install and recovery |
 | `commitIndex` and `lastApplied` never decrease within one process lifetime | on change |
-| Accounted bytes equal a fresh count and stay within the budget | on apply, sampled |
 | A member stops only if a disk fault was injected into it | on stop |
-| Every acknowledged workflow exists until its retention timer fired | on apply and at the end |
 
 Every run ends with a healing phase. Faults stop, stopped members with damaged
-disks are replaced, and the cluster must elect a leader and finish every workflow
-within a bound, and keep working until the end. Every planned replacement of a member must
+disks are replaced, and the cluster must elect a leader, finish every workflow that was
+submitted during the faults, and keep working until the end. Every planned replacement of a member must
 be complete too. This catches deadlocks that safety checks do not see. Fault plans
 damage a minority of the voters' disks. One separate profile damages a majority and
 checks only that the cluster stops and breaks no safety property.
@@ -1153,7 +1150,7 @@ before.
 | Read confirmed by an answer to an older message | a read sees every command committed before it began | 2 |
 | Late duplicate with an older `seq` is executed | a command runs once | 2 |
 | Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
-| Session table missing from the snapshot | a session lives until it is closed; equal state | 2 |
+| Session table missing from the snapshot | a command runs once; equal state | 2 |
 | Failed sync tried again | send check | 2 |
 | Damaged last batch taken for a torn write | a member recovers everything it has synced | 2 |
 | Older snapshot installed over newer state | `commitIndex` never decreases | 2 |
@@ -1161,8 +1158,8 @@ before.
 | Configuration change before a commit in the term | a new leader has every committed entry; same entry committed | 3 |
 | Installed snapshot keeps the receiver's old configuration | a configuration comes from the log | 3 |
 | Removed member may not campaign after a restart | a unit test guards it. It stops the cluster only if the leader that removed the member is lost for good, which 1 of 400 runs reached | 3 |
-| Token not checked on completion | independent replay | 4 |
-| Expiry ignores the renewal | independent replay; model conformance | 4 |
+| Completion accepted after the lease has expired | only the active lease completes a task | 4 |
+| Expiry ignores the renewal | a command does what the design says | 4 |
 
 Patches are applied to a temporary copy. A patch that no longer applies fails the
 test, so the museum cannot rot unnoticed.

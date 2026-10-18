@@ -22,6 +22,7 @@ type Plan struct {
 	CompactBytes   int           `json:"compactBytes"`
 	ChunkBytes     int           `json:"chunkBytes"`
 	KeepEntries    uint64        `json:"keepEntries"`
+	TotalBytes     int           `json:"totalBytes"` // that all workflows may take
 	MaxDelay       time.Duration `json:"maxDelay"`
 	// Loss, Duplicates and Late are chances per thousand messages. A late one can arrive
 	// several elections after it was sent.
@@ -116,6 +117,7 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 	// entry keep the no-op of a term behind the old entries.
 	"figure8": func(r *rand.Rand, p *Plan) {
 		p.Members, p.MaxAppendBytes, p.FaultsEnd, p.End = 5, 0, 40*time.Second, 55*time.Second
+		p.MaxDelay = between(r, 2*time.Millisecond, 15*time.Millisecond)
 		for range 8 {
 			for _, peers := range []int{4, 5} {
 				p.Faults = append(p.Faults, Fault{
@@ -124,7 +126,7 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 				})
 			}
 			crash := randomCrash(r, p)
-			crash.At, crash.For, crash.When, crash.Skip = 0, 3*time.Second, OldTermOnMajority, 0
+			crash.At, crash.For, crash.When, crash.Skip = 0, 5*time.Second, OldTermOnMajority, 0
 			// A member that sleeps through elections finds several candidates at once.
 			p.Faults = append(p.Faults, crash, randomStall(r, p))
 		}
@@ -201,6 +203,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 		CompactBytes:   []int{300, 3000, 1 << 30}[r.IntN(3)],
 		ChunkBytes:     []int{1000, 1 << 20}[r.IntN(2)],
 		KeepEntries:    []uint64{0, 3, 50}[r.IntN(3)],
+		TotalBytes:     []int{3000, 1 << 20}[r.IntN(2)],
 		MaxDelay:       between(r, 2*time.Millisecond, 80*time.Millisecond),
 		Loss:           r.IntN(60),
 		Duplicates:     r.IntN(60),

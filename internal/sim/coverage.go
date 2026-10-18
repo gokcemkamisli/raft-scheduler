@@ -64,6 +64,22 @@ const (
 	TransferBegun      Situation = "a leader hands over its leadership"
 	SuccessorElected   Situation = "a chosen successor is elected"
 	LateTimeoutNow     Situation = "a successor is told to campaign after its leader is gone"
+
+	TaskRetried                Situation = "a task gets another attempt"
+	LeaseRanOut                Situation = "a lease expires"
+	AttemptRanOut              Situation = "an attempt takes too long, although its lease is renewed"
+	ExpiredTooLate             Situation = "an expiry comes after the lease was renewed"
+	RenewedTooLate             Situation = "a renewal comes after the lease has ended"
+	CompletedAfterReassignment Situation = "a completion comes after its task was given to another worker"
+	CompletedAfterCancel       Situation = "a completion comes after its workflow was cancelled"
+	ClaimRepeated              Situation = "a repeated claim gets the lease it already has"
+	ClaimFoundNothing          Situation = "a claim finds nothing when it is applied"
+	PolledAgain                Situation = "a claim waits in vain"
+	RefusedForSpace            Situation = "a workflow is refused for lack of space"
+	RefusalRepeated            Situation = "a copy of a refused submission is refused again"
+	SessionTimedOut            Situation = "an idle session ends"
+	TooManySessions            Situation = "a session is refused because there are too many"
+	WorkflowRemoved            Situation = "a finished workflow is removed"
 )
 
 // Situations returns every situation a campaign must reach.
@@ -73,5 +89,7 @@ func Situations() []Situation {
 		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected, AllDown,
 		SnapshotInstalled, OldSnapshot, ReadAnswered, ReadRefused, RetryAnswered, LateCopyRefused, DiskFailed, PowerLossAfterError, DamageFound,
 		ChangeProposed, RemovalProposed, ChangeInherited, ChangeOverwritten, RemovedMemberLeads, LeaderRemoved, TransferBegun, SuccessorElected, LateTimeoutNow,
+		TaskRetried, LeaseRanOut, AttemptRanOut, ExpiredTooLate, RenewedTooLate, CompletedAfterReassignment, CompletedAfterCancel,
+		ClaimRepeated, ClaimFoundNothing, PolledAgain, RefusedForSpace, RefusalRepeated, SessionTimedOut, TooManySessions, WorkflowRemoved,
 	}, crashPoints...)
 }

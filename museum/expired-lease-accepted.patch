@@ -1,0 +1,20 @@
+The end of an attempt does not end its lease. A worker whose lease has expired completes the
+task, although it may have been given to another one.
+
+Profile: mixed
+Runs: 40
+Caught by: only the active lease completes a task
+Caught by: a command does what the design says
+
+diff --git a/internal/sched/scheduler.go b/internal/sched/scheduler.go
+index de9c997..5eaa190 100644
+--- a/internal/sched/scheduler.go
++++ b/internal/sched/scheduler.go
+@@ -362,7 +362,6 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
+ // next one, or its workflow fails.
+ func (s *Scheduler) endAttempt(ref taskRef, message []byte) {
+ 	w, t := s.workflows[ref.workflow], s.task(ref)
+-	delete(s.leases, t.Token)
+ 	t.Result = slices.Clone(message[:min(len(message), t.MaxResultBytes)])
+ 	if t.Attempts < t.MaxAttempts {
+ 		t.State = TaskBackoff

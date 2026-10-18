@@ -3,7 +3,7 @@ later command runs again, although the client has long moved on.
 
 Profile: partition
 Runs: 10
-Caught by: a command runs once, and before the later ones of its client
+Caught by: a command runs once, before the later ones of its session
 
 diff --git a/internal/session/session.go b/internal/session/session.go
 index 80c9f07..e3faae5 100644

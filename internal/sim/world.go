@@ -15,6 +15,8 @@ import (
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/replica"
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
+	"github.com/gokcemkamisli/raft-scheduler/internal/service"
 	"github.com/gokcemkamisli/raft-scheduler/internal/session"
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
@@ -75,8 +77,8 @@ type node struct {
 	raft       *raft.Raft
 	replica    *replica.Replica
 	sessions   *session.Sessions
-	register   *register
-	ran        bool // the last request has run a command
+	scheduler  *sched.Scheduler
+	service    *service.Service
 	inbox      []func()
 	turnQueued bool
 	busyUntil  time.Duration
@@ -128,9 +130,7 @@ func Run(p Plan, trace io.Writer) Result {
 			w.after(f.At, func() { w.fire(i, w.nodes[f.Node]) })
 		}
 	}
-	for id := range clients {
-		w.after(clientInterval, func() { w.runClient(&client{id: id}) })
-	}
+	w.startUsers()
 	w.after(clientInterval, w.runReader)
 	w.after(operatorInterval, w.runOperator)
 
@@ -147,12 +147,14 @@ func Run(p Plan, trace io.Writer) Result {
 func (w *world) start(n *node) {
 	n.life++
 	w.guard(n, func() {
-		n.register = &register{}
-		n.sessions = session.New(session.DefaultSettings(), service{w, n})
+		n.scheduler = sched.New(w.plan.schedulerSettings())
+		n.sessions = session.New(sessionSettings(), n.scheduler)
 		o := store.Options{SegmentBytes: w.plan.SegmentBytes, ChunkBytes: w.plan.ChunkBytes}
 		log, recovered, err := store.Open(n.disk, o)
 		if errors.Is(err, store.ErrNew) {
-			if err = store.Create(n.disk, o, w.genesis(n)); err == nil {
+			genesis := w.genesis(n)
+			w.oracle.encoded(n, firstIndex-1, genesis.State)
+			if err = store.Create(n.disk, o, genesis); err == nil {
 				log, recovered, err = store.Open(n.disk, o)
 			}
 		}
@@ -169,6 +171,7 @@ func (w *world) start(n *node) {
 		}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, w.clock(n))
 		machine{w, n}.Restore(recovered.Snapshot.State)
 		n.replica = replica.New(replica.Options{CompactBytes: w.plan.CompactBytes, KeepEntries: w.plan.KeepEntries}, n.raft, log, transport{w, n}, machine{w, n})
+		n.service = service.New(n.replica, n.sessions, n.scheduler, pollTime)
 		n.up = true
 		n.last, n.committed = n.raft.Status(), n.raft.Status().CommitIndex
 		w.oracle.recovered(n)
@@ -230,7 +233,7 @@ func (w *world) turn(n *node) {
 		for _, input := range inbox {
 			input()
 		}
-		if err := n.replica.EndTurn(w.clock(n)); err != nil {
+		if err := n.service.EndTurn(w.clock(n)); err != nil {
 			w.stopAfter(n, err)
 			return
 		}

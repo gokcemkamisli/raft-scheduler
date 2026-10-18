@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
+	"github.com/gokcemkamisli/raft-scheduler/internal/service"
+	"github.com/gokcemkamisli/raft-scheduler/internal/session"
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
@@ -30,9 +33,11 @@ const (
 	checkMonotonic     = "commitIndex never decreases"
 	checkSameState     = "equal state at equal index"
 	checkRead          = "a read sees every command committed before it began"
-	checkOnce          = "a command runs once, and before the later ones of its client"
+	checkOnce          = "a command runs once, before the later ones of its session"
+	checkFencing       = "only the active lease completes a task"
+	checkResult        = "a command does what the design says"
 	checkAcknowledged  = "an acknowledged command has run and has its own result"
-	checkSession       = "a session lives until it is closed"
+	checkSession       = "a client that follows the protocol gets an answer"
 	checkNoPanic       = "no panic"
 	checkStops         = "a member stops only after a disk fault"
 	checkRecovers      = "the cluster recovers when faults stop"
@@ -52,12 +57,14 @@ type oracle struct {
 	candidates map[uint64]map[raft.MemberID]bool
 	successors map[uint64]raft.MemberID // chosen by the leader before
 	committed  []committedEntry         // from firstIndex on
-	// digests holds the state of the service after each command, by index, and states
-	// that of the whole state machine wherever a member has taken a snapshot.
-	digests, states map[uint64]uint64
-	results         map[string][]byte // of the commands that have run
-	newest          map[int]int       // the newest command of each client that has run
-	lastRun         uint64            // index of the newest of all
+	ledger     *ledger
+	answers    map[uint64][]byte // to each request that has been applied, by index
+	lastRun    uint64            // index of the newest of them
+	results    map[numbered]sched.Result
+	// states holds a digest of the whole state at some indices, and known has the same
+	// digests as keys.
+	states map[uint64]uint64
+	known  map[uint64]bool
 	// onMajority holds uncommitted entries of old terms that were on a majority.
 	onMajority       map[uint64]uint64
 	reigns           map[uint64]reign
@@ -65,6 +72,9 @@ type oracle struct {
 }
 
 type position struct{ index, term uint64 }
+
+// numbered names a command by its session and its number there.
+type numbered struct{ session, seq uint64 }
 
 type committedEntry struct {
 	raft.Entry
@@ -91,10 +101,11 @@ func newOracle(w *world) *oracle {
 		leaders:    map[uint64]raft.MemberID{},
 		candidates: map[uint64]map[raft.MemberID]bool{},
 		successors: map[uint64]raft.MemberID{},
-		digests:    map[uint64]uint64{},
+		ledger:     newLedger(w),
+		answers:    map[uint64][]byte{},
+		results:    map[numbered]sched.Result{},
 		states:     map[uint64]uint64{},
-		results:    map[string][]byte{},
-		newest:     map[int]int{},
+		known:      map[uint64]bool{},
 		onMajority: map[uint64]uint64{},
 		reigns:     map[uint64]reign{},
 	}
@@ -442,51 +453,83 @@ func (o *oracle) commits(n *node) {
 	}
 }
 
-// applied checks a command that a member has run. The first member to get to an index
-// shows what the entry does. The others must do the same.
-func (o *oracle) applied(n *node, index uint64, command string, digest uint64, result []byte) {
+// applied checks the answer to a request. The first member to get to an index is compared
+// with the ledger, the others with the first.
+func (o *oracle) applied(n *node, index uint64, request, answer []byte) {
 	if index <= o.lastRun {
-		if have, ok := o.digests[index]; !ok || have != digest {
-			o.fail(checkSameState, "member %d differs at index %d", n.id, index)
+		if !bytes.Equal(o.answers[index], answer) {
+			o.fail(checkSameState, "member %d gives another answer than others at index %d", n.id, index)
 		}
 		return
 	}
-	var client, number int
-	if _, err := fmt.Sscanf(command, "client %d command %d", &client, &number); err != nil {
-		o.fail(checkOnce, "unknown command %q: %v", command, err)
+	o.lastRun, o.answers[index] = index, answer
+	q, _ := session.DecodeRequest(request)
+	have, result := session.DecodeAnswer(answer), sched.Result{}
+	if len(have.Result) > 0 {
+		var err error
+		if result, err = sched.DecodeResult(have.Result); err != nil {
+			o.fail(checkResult, "result at index %d: %v", index, err)
+		}
 	}
-	if newest := o.newest[client]; number <= newest {
-		o.fail(checkOnce, "%q runs at index %d after command %d", command, index, newest)
+	status, id, want := o.ledger.apply(index, request)
+	switch {
+	case have.Status != status || have.Session != id:
+		o.fail(checkOnce, "request %+v at index %d has status %d, want %d", q, index, have.Status, status)
+	case result != want && want.Status == sched.StaleLease:
+		o.fail(checkFencing, "request %+v at index %d has result %+v without a lease", q, index, result)
+	case result != want:
+		o.fail(checkResult, "request %+v at index %d has result %+v, want %+v", q, index, result, want)
 	}
-	o.lastRun, o.newest[client] = index, number
-	o.digests[index], o.results[command] = digest, result
+	if difference := o.ledger.compare(n.scheduler); difference != "" {
+		o.fail(checkResult, "after request %+v at index %d: %s", q, index, difference)
+	}
+	if q.Kind == session.KindCommand && have.Status == session.Done && result.Status != 0 {
+		o.results[numbered{q.Session, q.Seq}] = result
+	}
 }
 
-// encoded checks the state that goes into a snapshot.
-func (o *oracle) encoded(n *node, state []byte) {
-	index, digest := n.raft.Status().LastApplied, hash(0, state)
+// encoded notes the whole state of a member after the entry at index.
+func (o *oracle) encoded(n *node, index uint64, state []byte) {
+	digest := hash(state)
 	if have, ok := o.states[index]; ok && have != digest {
 		o.fail(checkSameState, "member %d has another state than others at index %d", n.id, index)
 	}
-	o.states[index] = digest
+	o.states[index], o.known[digest] = digest, true
 }
 
-// restored checks the state in a snapshot that a member takes over. If it has just
-// started, the entries behind it are applied again.
-func (o *oracle) restored(n *node, index, digest uint64) {
-	if have, ok := o.digests[index]; !ok || have != digest {
-		o.fail(checkSameState, "member %d has a snapshot that differs at index %d", n.id, index)
+// restored checks the state in a snapshot that a member takes over.
+func (o *oracle) restored(n *node, state []byte) {
+	if !o.known[hash(state)] {
+		o.fail(checkSameState, "member %d restores a state that no member had", n.id)
 	}
 	if n.up {
 		o.w.cover(SnapshotInstalled)
 	}
 }
 
-func (o *oracle) acknowledged(command string, result []byte) {
-	if want, ok := o.results[command]; !ok || !bytes.Equal(result, want) {
-		o.fail(checkAcknowledged, "%q was acknowledged with %q, its result is %q", command, result, want)
+// acknowledged checks the answer that a client gets for a command.
+func (o *oracle) acknowledged(id, seq uint64, result sched.Result) {
+	if want, ok := o.results[numbered{id, seq}]; !ok || result != want {
+		o.fail(checkAcknowledged, "command %d of session %d was acknowledged with %+v, its result is %+v", seq, id, result, want)
 	}
 	o.lastAcknowledged = o.w.now
+}
+
+// leased checks the lease that a worker gets.
+func (o *oracle) leased(id, seq uint64, l service.Lease) {
+	o.acknowledged(id, seq, sched.Result{Status: sched.OK, Workflow: l.Workflow, Task: l.Task, Token: l.Token})
+	w := o.ledger.workflows[l.Workflow]
+	if w == nil {
+		return // The member may be behind and still have it, or not.
+	}
+	t := w.tasks[l.Task]
+	same := t.Type == l.Spec.Type && bytes.Equal(t.Payload, l.Spec.Payload) && len(l.Inputs) == len(t.Dependencies)
+	for i, d := range t.Dependencies {
+		same = same && bytes.Equal(l.Inputs[i], w.tasks[d].result)
+	}
+	if !same {
+		o.fail(checkAcknowledged, "the lease %+v does not have the content of its task %+v", l, t.TaskSpec)
+	}
 }
 
 // checkRecovered runs at the end, long after the last fault.
@@ -497,6 +540,11 @@ func (o *oracle) checkRecovered() {
 	recent := o.w.plan.End - 2*time.Second
 	if o.lastAcknowledged < recent {
 		o.fail(checkRecovers, "the last command was acknowledged at %v", o.lastAcknowledged)
+	}
+	for _, id := range sortedKeys(o.ledger.workflows) {
+		if at := o.ledger.workflows[id].at; o.ledger.workflows[id].state == sched.WorkflowRunning && at < o.w.plan.FaultsEnd {
+			o.fail(checkRecovers, "workflow %d of %v has not ended", id, at)
+		}
 	}
 	newest := slices.MaxFunc(o.w.nodes, func(a, b *node) int { return cmp.Compare(a.committed, b.committed) })
 	members := newest.raft.Configuration().Members
@@ -511,8 +559,8 @@ func (o *oracle) checkRecovered() {
 	}
 }
 
-func hash(previous uint64, data []byte) uint64 {
+func hash(data []byte) uint64 {
 	h := fnv.New64a()
-	fmt.Fprintf(h, "%d %s", previous, data) //nolint:errcheck // a hash never fails
+	h.Write(data)
 	return h.Sum64()
 }

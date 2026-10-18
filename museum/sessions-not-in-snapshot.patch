@@ -3,9 +3,8 @@ it no longer knows what has run and answers clients differently from the others.
 
 Profile: crash
 Runs: 20
-Caught by: a session lives until it is closed
 Caught by: equal state at equal index
-Caught by: a command runs once, and before the later ones of its client
+Caught by: a command runs once, before the later ones of its session
 
 diff --git a/internal/session/session.go b/internal/session/session.go
 index bbe8785..e02c787 100644

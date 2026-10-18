@@ -1,0 +1,20 @@
+The expiry of a lease does not say which renewal it was measured from. One that was on its
+way when the lease was renewed takes the lease from a worker that is alive.
+
+Profile: mixed
+Runs: 40
+Caught by: a command does what the design says
+
+diff --git a/internal/sched/timer.go b/internal/sched/timer.go
+index 8add476..818c8ae 100644
+--- a/internal/sched/timer.go
++++ b/internal/sched/timer.go
+@@ -34,7 +34,7 @@ func (s *Scheduler) Duration(t Timer) (time.Duration, bool) {
+ 	switch t.Kind {
+ 	case LeaseExpired:
+ 		ref, ok := s.leases[t.ID]
+-		return s.settings.LeaseDuration, ok && t == Timer{Kind: LeaseExpired, ID: t.ID, Version: s.task(ref).Renewals}
++		return s.settings.LeaseDuration, ok && ref == s.leases[t.ID]
+ 	case AttemptExpired:
+ 		_, ok := s.leases[t.ID]
+ 		return s.settings.AttemptDuration, ok && t == Timer{Kind: AttemptExpired, ID: t.ID}

@@ -1,0 +1,357 @@
+package sim
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
+	"github.com/gokcemkamisli/raft-scheduler/internal/session"
+)
+
+// ledger is a second implementation of the sessions and the scheduler. It is written from
+// docs/design.md, section 7, for one purpose: to be obviously right. It keeps no queues, no
+// totals and no table of leases, but looks at every workflow whenever it needs one of them.
+type ledger struct {
+	w         *world
+	settings  sched.Settings
+	limits    session.Settings
+	sessions  map[uint64]*account
+	workflows map[uint64]*plannedWorkflow
+}
+
+type account struct {
+	owner         session.Owner
+	seq, activity uint64
+	result        sched.Result // its Status is 0 while the command seq has found nothing
+}
+
+type plannedWorkflow struct {
+	submitted uint64
+	at        time.Duration
+	state     sched.WorkflowState
+	tasks     []*plannedTask
+}
+
+type plannedTask struct {
+	sched.TaskSpec
+	workflow *plannedWorkflow
+	position int
+
+	attempts  int
+	token     uint64 // of the last lease
+	renewals  uint64
+	leased    bool
+	waiting   bool   // for the end of its backoff
+	waited    uint64 // when that ended last
+	succeeded uint64 // when it did, or 0
+	failed    bool
+	result    []byte
+}
+
+func newLedger(w *world) *ledger {
+	return &ledger{
+		w: w, settings: w.plan.schedulerSettings(), limits: sessionSettings(),
+		sessions: map[uint64]*account{}, workflows: map[uint64]*plannedWorkflow{},
+	}
+}
+
+// apply returns the answer that the request at an index must get.
+func (l *ledger) apply(index uint64, request []byte) (session.Status, uint64, sched.Result) {
+	q, _ := session.DecodeRequest(request)
+	a := l.sessions[q.Session]
+	switch q.Kind {
+	case session.KindOpen:
+		owner, limit := session.Owner(q.Rest[0]), l.limits.Clients
+		if owner == session.Worker {
+			limit = l.limits.Workers
+		}
+		for _, id := range sortedKeys(l.sessions) {
+			if l.sessions[id].owner == owner {
+				limit--
+			}
+		}
+		if limit <= 0 {
+			l.w.cover(TooManySessions)
+			return session.Full, 0, sched.Result{}
+		}
+		l.sessions[index] = &account{owner: owner, activity: index}
+		return session.Done, index, sched.Result{}
+	case session.KindUnnumbered:
+		return session.Done, 0, l.run(index, q.Rest)
+	case session.KindClose, session.KindExpire, session.KindCommand:
+	}
+	if a == nil {
+		return session.Expired, q.Session, sched.Result{}
+	}
+	switch {
+	case q.Kind == session.KindClose, q.Kind == session.KindExpire && q.Seq == a.activity:
+		if q.Kind == session.KindExpire {
+			l.w.cover(SessionTimedOut)
+		}
+		delete(l.sessions, q.Session)
+		return session.Done, q.Session, sched.Result{}
+	case q.Kind == session.KindExpire:
+		return session.Superseded, q.Session, sched.Result{}
+	case q.Seq < a.seq:
+		l.w.cover(LateCopyRefused)
+		return session.Superseded, q.Session, sched.Result{}
+	case q.Seq == a.seq && a.result.Status != 0:
+		l.w.cover(RetryAnswered)
+		if a.result.Token != 0 {
+			l.w.cover(ClaimRepeated)
+		}
+		if a.result.Status == sched.OverCapacity {
+			l.w.cover(RefusalRepeated)
+		}
+		return session.Done, q.Session, a.result
+	}
+	a.seq, a.activity, a.result = q.Seq, index, l.run(index, q.Rest)
+	return session.Done, q.Session, a.result
+}
+
+func (l *ledger) run(index uint64, command []byte) sched.Result {
+	stale := sched.Result{Status: sched.StaleLease}
+	c, err := sched.DecodeCommand(command)
+	if err != nil {
+		return sched.Result{Status: sched.Invalid}
+	}
+	switch c.Kind {
+	case sched.Submit:
+		return l.submit(index, c.Tasks)
+	case sched.Cancel:
+		w := l.workflows[c.Workflow]
+		switch {
+		case w == nil:
+			return sched.Result{Status: sched.NotFound}
+		case w.state != sched.WorkflowRunning:
+			return sched.Result{Status: sched.NotRunning}
+		}
+		w.end(sched.WorkflowCancelled)
+		return sched.Result{Status: sched.OK, Workflow: c.Workflow}
+	case sched.Claim:
+		t := l.oldestReady(c.Types)
+		if t == nil {
+			l.w.cover(ClaimFoundNothing)
+			return sched.Result{}
+		}
+		if t.attempts > 0 {
+			l.w.cover(TaskRetried)
+		}
+		t.leased, t.token, t.renewals = true, index, 0
+		t.attempts++
+		return sched.Result{Status: sched.OK, Workflow: t.workflow.submitted, Task: t.position, Token: index}
+	case sched.Renew:
+		t := l.leased(c.Token)
+		if t == nil {
+			l.w.cover(RenewedTooLate)
+			return stale
+		}
+		t.renewals++
+		return sched.Result{Status: sched.OK}
+	case sched.Complete:
+		t := l.leased(c.Token)
+		if t == nil {
+			l.coverStaleCompletion(c.Token)
+			return stale
+		}
+		if c.Success && len(c.Result) <= t.MaxResultBytes {
+			t.leased, t.succeeded, t.result = false, index, c.Result
+			if !slices.ContainsFunc(t.workflow.tasks, func(t *plannedTask) bool { return t.succeeded == 0 }) {
+				t.workflow.end(sched.WorkflowSucceeded)
+			}
+			return sched.Result{Status: sched.OK}
+		}
+		message := c.Result
+		if c.Success {
+			t.attempts, message = t.MaxAttempts, []byte("the result is larger than the task allows")
+		}
+		t.attemptFailed(message)
+		return sched.Result{Status: sched.OK}
+	case sched.Fire:
+		return l.fire(index, c.Timer)
+	}
+	return sched.Result{Status: sched.Invalid}
+}
+
+func (l *ledger) submit(index uint64, specs []sched.TaskSpec) sched.Result {
+	if l.settings.Validate(specs) != nil {
+		return sched.Result{Status: sched.Invalid}
+	}
+	w := &plannedWorkflow{submitted: index, at: l.w.now, state: sched.WorkflowRunning}
+	for i, spec := range specs {
+		w.tasks = append(w.tasks, &plannedTask{TaskSpec: spec, workflow: w, position: i})
+	}
+	bytes := w.bytes()
+	for _, id := range sortedKeys(l.workflows) {
+		bytes += l.workflows[id].bytes()
+	}
+	if bytes > l.settings.TotalBytes {
+		l.w.cover(RefusedForSpace)
+		return sched.Result{Status: sched.OverCapacity}
+	}
+	l.workflows[index] = w
+	return sched.Result{Status: sched.OK, Workflow: index}
+}
+
+// bytes returns what a workflow is charged for: 200 bytes, and for each task 200 bytes, its
+// fields, and its result or the space for one.
+func (w *plannedWorkflow) bytes() int {
+	sum := 200
+	for _, t := range w.tasks {
+		sum += 200 + len(t.Type) + len(t.Payload) + 8*len(t.Dependencies)
+		if w.state == sched.WorkflowRunning && t.succeeded == 0 {
+			sum += t.MaxResultBytes
+		} else {
+			sum += len(t.result)
+		}
+	}
+	return sum
+}
+
+func (w *plannedWorkflow) end(state sched.WorkflowState) {
+	w.state = state
+	for _, t := range w.tasks {
+		t.leased, t.waiting = false, false
+	}
+}
+
+// readySince returns the index of the entry that made a task ready, or 0 if it is not.
+func (t *plannedTask) readySince() uint64 {
+	if t.workflow.state != sched.WorkflowRunning || t.leased || t.waiting || t.succeeded != 0 {
+		return 0
+	}
+	since := max(t.workflow.submitted, t.waited)
+	for _, d := range t.Dependencies {
+		if t.workflow.tasks[d].succeeded == 0 {
+			return 0
+		}
+		since = max(since, t.workflow.tasks[d].succeeded)
+	}
+	return since
+}
+
+func (l *ledger) oldestReady(types []string) *plannedTask {
+	var ready []*plannedTask
+	for _, id := range sortedKeys(l.workflows) {
+		for _, t := range l.workflows[id].tasks {
+			if t.readySince() != 0 && slices.Contains(types, t.Type) {
+				ready = append(ready, t)
+			}
+		}
+	}
+	if len(ready) == 0 {
+		return nil
+	}
+	// Among equals it returns the first, which is the oldest workflow's first task.
+	return slices.MinFunc(ready, func(a, b *plannedTask) int { return cmp.Compare(a.readySince(), b.readySince()) })
+}
+
+func (l *ledger) leased(token uint64) *plannedTask {
+	if t := l.lastLeasedAs(token); t != nil && t.leased {
+		return t
+	}
+	return nil
+}
+
+func (l *ledger) lastLeasedAs(token uint64) *plannedTask {
+	for _, id := range sortedKeys(l.workflows) {
+		for _, t := range l.workflows[id].tasks {
+			if t.token == token && token != 0 {
+				return t
+			}
+		}
+	}
+	return nil
+}
+
+func (t *plannedTask) attemptFailed(message []byte) {
+	t.leased, t.result = false, message[:min(len(message), t.MaxResultBytes)]
+	if t.attempts < t.MaxAttempts {
+		t.waiting = true
+		return
+	}
+	t.failed = true
+	t.workflow.end(sched.WorkflowFailed)
+}
+
+func (l *ledger) fire(index uint64, timer sched.Timer) sched.Result {
+	done, late := sched.Result{Status: sched.OK}, sched.Result{Status: sched.NotFound}
+	w := l.workflows[timer.ID]
+	switch timer.Kind {
+	case sched.LeaseExpired:
+		if t := l.leased(timer.ID); t != nil && t.renewals == timer.Version {
+			t.attemptFailed([]byte("the lease expired"))
+			l.w.cover(LeaseRanOut)
+			return done
+		} else if t != nil {
+			l.w.cover(ExpiredTooLate)
+		}
+	case sched.AttemptExpired:
+		if t := l.leased(timer.ID); t != nil {
+			t.attemptFailed([]byte("the attempt took too long"))
+			l.w.cover(AttemptRanOut)
+			return done
+		}
+	case sched.BackoffOver:
+		if w != nil && w.tasks[timer.Task].waiting && uint64(w.tasks[timer.Task].attempts) == timer.Version {
+			w.tasks[timer.Task].waiting, w.tasks[timer.Task].waited = false, index
+			return done
+		}
+	case sched.RetentionOver:
+		if w != nil && w.state != sched.WorkflowRunning {
+			delete(l.workflows, timer.ID)
+			l.w.cover(WorkflowRemoved)
+			return done
+		}
+	}
+	return late
+}
+
+func (l *ledger) coverStaleCompletion(token uint64) {
+	t := l.lastLeasedAs(token)
+	switch {
+	case t != nil && t.workflow.state == sched.WorkflowCancelled:
+		l.w.cover(CompletedAfterCancel)
+	case t == nil: // A later lease has replaced it, or the workflow is gone.
+		l.w.cover(CompletedAfterReassignment)
+	}
+}
+
+// compare returns what a scheduler has that differs from this ledger, or "".
+func (l *ledger) compare(s *sched.Scheduler) string {
+	for _, id := range sortedKeys(l.workflows) {
+		want := l.workflows[id]
+		have, ok := s.Workflow(id)
+		if !ok || have.State != want.state || len(have.Tasks) != len(want.tasks) {
+			return fmt.Sprintf("workflow %d is %+v, want %+v", id, have, *want)
+		}
+		for i, t := range want.tasks {
+			if h := have.Tasks[i]; h.State != t.state() {
+				return fmt.Sprintf("task %d of workflow %d is in state %d, want %d", i, id, h.State, t.state())
+			} else if h.Attempts != t.attempts || h.Token != t.token || h.Renewals != t.renewals || string(h.Result) != string(t.result) {
+				return fmt.Sprintf("task %d of workflow %d is %+v, want %+v", i, id, h, *t)
+			}
+		}
+	}
+	return ""
+}
+
+func (t *plannedTask) state() sched.TaskState {
+	switch {
+	case t.succeeded != 0:
+		return sched.TaskSucceeded
+	case t.failed:
+		return sched.TaskFailed
+	case t.workflow.state != sched.WorkflowRunning:
+		return sched.TaskCancelled
+	case t.leased:
+		return sched.TaskLeased
+	case t.waiting:
+		return sched.TaskBackoff
+	case t.readySince() != 0:
+		return sched.TaskReady
+	}
+	return sched.TaskBlocked
+}

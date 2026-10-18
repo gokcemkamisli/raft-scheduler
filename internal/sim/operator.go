@@ -26,7 +26,9 @@ func (w *world) runOperator() {
 		}
 		r := random(w.plan.Seed, forOperator, w.operator.turns, uint64(n.id))
 		n.inbox = append(n.inbox, func() {
-			if r.IntN(10) == 0 {
+			// Each new leader measures all timers from the start. So transfers have to stop at
+			// some point, or no session and no lease would ever expire.
+			if w.now < w.plan.FaultsEnd && r.IntN(10) == 0 {
 				if err := n.replica.TransferLeadership(); err == nil {
 					w.cover(TransferBegun)
 				}
