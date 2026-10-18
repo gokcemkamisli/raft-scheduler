@@ -222,16 +222,17 @@ func (r *Replica) apply(e raft.Entry) {
 func (r *Replica) failDeposed() {
 	s := r.raft.Status()
 	leads := func(term uint64) bool { return s.Role == raft.Leader && s.CurrentTerm == term }
-	if len(r.reads) > 0 && !leads(r.reads[0].term) {
-		for _, read := range r.reads {
+	// They are forgotten first, because done may propose or read again.
+	if reads := r.reads; len(reads) > 0 && !leads(reads[0].term) {
+		r.reads = nil
+		for _, read := range reads {
 			read.done(raft.ErrNotLeader)
 		}
-		r.reads = nil
 	}
-	if len(r.waiting) > 0 && !leads(r.waiting[0].term) {
-		for _, p := range r.waiting {
+	if waiting := r.waiting; len(waiting) > 0 && !leads(waiting[0].term) {
+		r.waiting = nil
+		for _, p := range waiting {
 			p.done(nil, ErrUnknown)
 		}
-		r.waiting = nil
 	}
 }

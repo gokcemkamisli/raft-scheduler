@@ -280,3 +280,24 @@ func TestChangeIsConfirmedWhenItIsCommitted(t *testing.T) {
 		t.Errorf("answers after the commit = %v, want nil at the end", answers)
 	}
 }
+
+func TestClientMayTryAgainAsSoonAsItHasAnAnswer(t *testing.T) {
+	r, _ := newReplica(t)
+	lead(t, r)
+	answers := map[string]int{}
+	r.Propose([]byte("a"), func([]byte, error) {
+		if answers["proposal"]++; answers["proposal"] < 5 {
+			r.Propose([]byte("a"), func([]byte, error) {})
+		}
+	})
+	r.Read(func(error) {
+		if answers["read"]++; answers["read"] < 5 {
+			r.Read(func(error) {})
+		}
+	})
+	endTurn(t, r, 2*time.Second)
+	endTurn(t, r, time.Minute) // Nobody has answered for long, so it steps down.
+	if answers["proposal"] != 1 || answers["read"] != 1 {
+		t.Errorf("answers = %v, want one to each", answers)
+	}
+}
