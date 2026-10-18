@@ -28,6 +28,8 @@ type configurationAt struct {
 
 func newLog(s State) *raftLog {
 	base, entries := Entry{Index: s.Snapshot.LastIncludedIndex, Term: s.Snapshot.LastIncludedTerm}, s.Entries
+	// The store may still have entries that the snapshot includes. The first of them is
+	// then the base.
 	if len(entries) > 0 && entries[0].Index <= base.Index {
 		base, entries = entries[0], entries[1:]
 	}
@@ -54,7 +56,8 @@ func (l *raftLog) configurationIndex() uint64 {
 	return l.configurations[len(l.configurations)-1].index
 }
 
-// previousConfiguration returns the one before the latest, which must not be committed.
+// previousConfiguration returns the configuration before the latest one. The log is only
+// certain to hold it while the latest one is not known to be committed.
 func (l *raftLog) previousConfiguration() Configuration {
 	return l.configurations[len(l.configurations)-2].Configuration
 }
@@ -75,7 +78,8 @@ func (l *raftLog) between(first, last uint64) []Entry {
 }
 
 // from returns the entries from first on. It stops after the one that brings their
-// data to maxBytes, so there is at least one if the log has any.
+// data to maxBytes, so there is at least one if the log has any, and with maxBytes 0
+// no more than that.
 func (l *raftLog) from(first uint64, maxBytes int) []Entry {
 	entries, size := l.between(first, l.last().Index), 0
 	for i, e := range entries {
@@ -112,7 +116,8 @@ func (l *raftLog) truncate(index uint64) {
 	l.unsaved = min(l.unsaved, index)
 }
 
-// configurationAt returns the configuration that is in effect at an applied index.
+// configurationAt returns the configuration that is in effect at an applied index. Such an
+// index is never before the first of the configurations.
 func (l *raftLog) configurationAt(index uint64) Configuration {
 	i := len(l.configurations) - 1
 	for l.configurations[i].index > index {

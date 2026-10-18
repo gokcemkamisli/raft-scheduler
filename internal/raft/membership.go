@@ -83,15 +83,17 @@ func (r *Raft) after(c Change) (Configuration, error) {
 	return next, nil
 }
 
-// caughtUp reports whether a learner can become a voter. It must have the entry that added
-// it: until then it belongs to no cluster and does not vote.
+// caughtUp reports whether a learner can become a voter. It must have the latest
+// configuration, and with it the entry that added it: before that it may belong to no
+// cluster yet, and such a member drops requests for its vote.
 func (r *Raft) caughtUp(id MemberID) bool {
 	matchIndex := r.followers[id].matchIndex
 	return r.heardRecently(id) && matchIndex >= r.log.configurationIndex() && matchIndex+maxPromotionLag >= r.log.last().Index
 }
 
-// trackFollowers makes followers match the latest configuration. A new one is sent the
-// newest entry at once, and its answer tells what it lacks.
+// trackFollowers makes followers match the latest configuration. It is called right after
+// an entry was appended. A new follower is sent that entry at once, and its answer tells
+// what it lacks.
 func (r *Raft) trackFollowers() {
 	followers := map[MemberID]*follower{}
 	for _, m := range r.log.configuration().Members {
@@ -108,7 +110,8 @@ func (r *Raft) trackFollowers() {
 
 // mayCampaign reports whether the member is a voter. While the last change may still be
 // lost, being one before it is enough: a member that is being removed can be the only one
-// that has the newest entry, and then nobody else can win.
+// that has the newest entry, and then nobody else can win. It still needs a quorum of the
+// latest configuration, in which its own vote does not count.
 //
 // This must not ask for the last configuration that is known to be committed. After a
 // restart, that may be an old one without this member.

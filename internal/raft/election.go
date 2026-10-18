@@ -69,7 +69,7 @@ func (r *Raft) handlePreVote(m Message, b PreVote) {
 
 func (r *Raft) handleRequestVote(m Message, b RequestVote) {
 	if m.Term > r.hardState.CurrentTerm {
-		return // Step kept the term because there is a leader.
+		return // Step kept the term, because there is a leader and this is no transfer.
 	}
 	granted := m.Term == r.hardState.CurrentTerm &&
 		(r.hardState.VotedFor == 0 || r.hardState.VotedFor == m.From) &&
