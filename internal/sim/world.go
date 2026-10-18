@@ -44,6 +44,7 @@ type Result struct {
 	Violation *Violation // nil if every check held
 	Coverage  map[Situation]int
 	Committed int
+	History   []Operation
 }
 
 type world struct {
@@ -62,6 +63,7 @@ type world struct {
 	oracle   *oracle
 	operator operator
 	coverage map[Situation]int
+	history  []*Operation
 	trace    *json.Encoder
 	traced   int
 }
@@ -140,7 +142,7 @@ func Run(p Plan, trace io.Writer) Result {
 		e.do()
 	}
 	w.oracle.checkRecovered()
-	return Result{Violation: w.oracle.violation, Coverage: w.coverage, Committed: len(w.oracle.committed)}
+	return Result{Violation: w.oracle.violation, Coverage: w.coverage, Committed: len(w.oracle.committed), History: w.answered()}
 }
 
 // start recovers a member from its disk. It may crash again while it does.

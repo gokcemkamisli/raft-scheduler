@@ -126,11 +126,13 @@ func (c *client) close() *request {
 func (c *client) do(command []byte, then func(sched.Result)) *request {
 	c.seq++
 	id, seq := c.session, c.seq
+	op := c.w.command(id, seq, command)
 	q := &request{lost: func() {}}
 	q.send = func(n *node, answered func(error)) {
 		n.service.Do(id, seq, command, func(r sched.Result, err error) {
 			if err == nil {
 				c.w.oracle.acknowledged(id, seq, r)
+				c.w.answer(op, r)
 				if c.current == q {
 					then(r)
 				}

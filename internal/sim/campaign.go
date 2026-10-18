@@ -38,6 +38,7 @@ func RunCampaign(profiles []string, runs int) (Campaign, error) {
 		wg.Go(func() {
 			for i := range next {
 				results[i] = Run(plans[i], nil)
+				results[i].History = nil // Nobody needs those of thousands of runs.
 			}
 		})
 	}

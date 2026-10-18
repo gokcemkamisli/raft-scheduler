@@ -1123,26 +1123,26 @@ the code refines the model.
 | Real processes | `kill -9` of the leader under load; an idle cluster with a short session timeout, to test the real worker library |
 | Kubernetes | `make demo` |
 
-**Linearizability model.** Expiry and retry are internal events that no client
-sees, so the model is nondeterministic. A claim may return a task that looks leased,
-which implies that an expiry happened, but only by a legal path: the token is larger
-than every earlier one, the task has attempts left, its dependencies have succeeded,
-and the workflow is running. A finished workflow may disappear at any time, a running
-one never. A completion with a token that a later claim replaced must never be
-accepted. An operation without an answer stays open until the end of the history. It
-may be placed as having no effect, or as any effect that is legal at that point.
+**Linearizability model.** The simulator records what each client asked for, when it first
+asked, and when it had the first answer. The checker looks for an order of these operations
+that explains every answer. Its model knows only what clients can know. No client sees a
+timer, so a lease may end at any time, and a workflow with an unfinished task may fail at any
+time. But a claim must return a token that is larger than every earlier one, for a task with
+attempts left whose dependencies have succeeded, and once a lease is known to have ended
+nothing may be accepted from it. Workflow IDs and tokens are log indices, so the order must
+respect them too.
 
-The model keeps the last `seq` of each session. An open operation can take effect only
-while no later operation of its session has. Without this rule the checker would accept
-a submission that appears after its session has moved on, which section 7.4 forbids.
-Since sessions connect workflows, histories are not split by workflow. They are kept
-short instead. A retry under the same `seq` is part of the same
-operation, which lasts from the first attempt to the first real result.
+The model keeps the last `seq` of each session. An operation can take effect only while no
+later one of its session has. A retry under the same `seq` is part of the same operation.
+Answers that are not results (section 7.4) do not end an operation.
 
-Answers that are not results (section 7.4) do not end an operation. So the model has
-no empty claim: a claim ends with a lease or stays open. `SessionExpired` and
-`ErrOutcomeUnknown` leave an operation open as well, if it was sent at least once
-before.
+An operation without an answer may have run or not. If it has, others may have seen its
+effect. The recorder then takes its result from the committed log and lets it stay open until
+the end of the history. This only adds constraints: an order that satisfies them also explains
+the history without that knowledge. Without an answer and without effect, it is left out.
+
+*Rejected: let the model guess what an open operation did.* It would need a workflow with an
+unknown ID for each unanswered submission, and the search grows with every guess.
 
 ### 10.1 Bug museum
 

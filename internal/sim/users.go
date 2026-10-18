@@ -72,9 +72,16 @@ func (s *submitter) next(r *rand.Rand) *request {
 		q.mayGiveUp = true
 		return q
 	}
-	id, rests := s.workflow, r.IntN(10) == 0
+	id, rests, asked := s.workflow, r.IntN(10) == 0, s.w.now
 	return &request{mayGiveUp: true, send: func(n *node, answered func(error)) {
 		n.service.Workflow(id, func(w sched.Workflow, ok bool, err error) {
+			if err == nil {
+				op := &Operation{Workflow: id, Call: asked, Return: s.w.now}
+				if ok {
+					op.Found = &w
+				}
+				s.w.history = append(s.w.history, op)
+			}
 			if err == nil && s.workflow == id && (!ok || w.State != sched.WorkflowRunning) {
 				s.workflow = 0
 				if rests && s.w.now < s.w.plan.FaultsEnd {
@@ -145,11 +152,13 @@ func (k *worker) claim(r *rand.Rand) *request {
 	types := taskTypes[k.id%len(taskTypes):] // Always the same, as every type needs a worker.
 	fate, works := r.IntN(10), between(r, 20*time.Millisecond, 400*time.Millisecond)
 	settings := k.w.plan.schedulerSettings()
+	op := k.w.command(id, seq, sched.ClaimTask(types))
 	q := &request{lost: func() {}}
 	q.send = func(n *node, answered func(error)) {
 		n.service.Claim(k.w.clock(n), id, seq, types, func(l service.Lease, err error) {
 			if err == nil {
 				k.w.oracle.leased(id, seq, l)
+				k.w.answer(op, sched.Result{Status: sched.OK, Workflow: l.Workflow, Task: l.Task, Token: l.Token})
 			}
 			if err == nil && k.current == q {
 				k.token, k.renews, k.stubborn = l.Token, k.w.now+settings.LeaseDuration/3, false
