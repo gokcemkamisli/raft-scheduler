@@ -3,6 +3,7 @@ package timer
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -75,5 +76,23 @@ func TestNewLeaderMeasuresFromTheStart(t *testing.T) {
 		if diff := cmp.Diff(step.want, table.Due(step.now, step.leading)); diff != "" {
 			t.Errorf("due at %v (-want +got):\n%s", step.now, diff)
 		}
+	}
+}
+
+func TestDisarmedTimersAreForgotten(t *testing.T) {
+	w := &waits{armed: map[string]time.Duration{}}
+	table := NewTable(w)
+	w.arm("first", time.Hour)
+	for i := range 10_000 {
+		key := strconv.Itoa(i)
+		w.arm(key, time.Hour)
+		table.Due(time.Duration(i), true)
+		delete(w.armed, key)
+	}
+	if got := len(table.waiting); got > 200 {
+		t.Errorf("the table holds %d timers, although one is armed", got)
+	}
+	if diff := cmp.Diff([]string{"first"}, table.Due(time.Hour, true)); diff != "" {
+		t.Errorf("due after an hour (-want +got):\n%s", diff)
 	}
 }

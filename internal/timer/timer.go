@@ -6,6 +6,7 @@ package timer
 
 import (
 	"container/heap"
+	"slices"
 	"time"
 )
 
@@ -30,6 +31,7 @@ type Table[K any] struct {
 	source  Source[K]
 	leading bool
 	waiting waitingHeap[K]
+	limit   int // of waiting, before the timers that are no longer armed are removed
 }
 
 // NewTable returns a table for the timers of a source.
@@ -51,6 +53,16 @@ func (t *Table[K]) Due(now time.Duration, leading bool) (due []K) {
 		if d, armed := t.source.Duration(key); armed {
 			heap.Push(&t.waiting, waiting[K]{key, now + d})
 		}
+	}
+	// Most timers are disarmed long before their time. Kept until then, those of a busy
+	// session would fill the memory.
+	if len(t.waiting) > t.limit {
+		t.waiting = slices.DeleteFunc(t.waiting, func(w waiting[K]) bool {
+			_, armed := t.source.Duration(w.key)
+			return !armed
+		})
+		heap.Init(&t.waiting)
+		t.limit = 2*len(t.waiting) + 100
 	}
 	for len(t.waiting) > 0 && t.waiting[0].deadline <= now {
 		first := &t.waiting[0]
