@@ -1036,6 +1036,8 @@ client operation.
 | The same entry is applied at each index everywhere | on apply |
 | A committed entry is durable on a quorum of the configuration the leader used to commit it | on commit |
 | Each message is backed by durable state (section 4.3) | on send |
+| A leader uses the latest configuration in its log, and a durable snapshot has the one committed at its end. The oracle derives both from the entries, not from the member | on election, on recovery and on saving |
+| A leader steps down once its own removal is committed | after each turn |
 | Encoded state is equal at equal applied index | on apply, sampled |
 | Every accepted completion had the active lease in an independent replay of the committed commands | on apply |
 | A command runs once, before the later ones of its client, and every answer has its result | on apply, on answer |
@@ -1048,7 +1050,8 @@ client operation.
 
 Every run ends with a healing phase. Faults stop, stopped members with damaged
 disks are replaced, and the cluster must elect a leader and finish every workflow
-within a bound, and keep working until the end. This catches deadlocks that safety checks do not see. Fault plans
+within a bound, and keep working until the end. Every planned replacement of a member must
+be complete too. This catches deadlocks that safety checks do not see. Fault plans
 damage a minority of the voters' disks. One separate profile damages a majority and
 checks only that the cluster stops and breaks no safety property.
 
@@ -1144,9 +1147,9 @@ before.
 | Damaged last batch taken for a torn write | a member recovers everything it has synced | 2 |
 | Older snapshot installed over newer state | `commitIndex` never decreases | 2 |
 | Log deleted before the snapshot is durable | a member stops only after a disk fault | 2 |
-| Configuration change before a commit in the term | one leader per term; same entry applied | 3 |
-| Installed snapshot keeps the receiver's old configuration | one leader per term | 3 |
-| Removed member may not campaign after a restart | the healing phase elects a leader | 3 |
+| Configuration change before a commit in the term | a new leader has every committed entry; same entry committed | 3 |
+| Installed snapshot keeps the receiver's old configuration | a configuration comes from the log | 3 |
+| Removed member may not campaign after a restart | a unit test guards it. It stops the cluster only if the leader that removed the member is lost for good, which 1 of 400 runs reached | 3 |
 | Token not checked on completion | independent replay | 4 |
 | Expiry ignores the renewal | independent replay; model conformance | 4 |
 

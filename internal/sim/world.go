@@ -58,6 +58,7 @@ type world struct {
 	sent    map[link]uint64
 
 	oracle   *oracle
+	operator operator
 	coverage map[Situation]int
 	trace    *json.Encoder
 	traced   int
@@ -111,7 +112,7 @@ func Run(p Plan, trace io.Writer) Result {
 		w.record("plan", nil, p)
 	}
 	w.oracle = newOracle(w)
-	for i := range p.Members {
+	for i := range p.nodes() {
 		n := &node{number: i, id: raft.MemberID(i + 1), disk: newDisk()}
 		n.disk.before = func(op diskOp, name string) error { return w.beforeDisk(n, op, name) }
 		n.disk.rand = random(p.Seed, forFailedSyncs, uint64(n.id), 0)
@@ -131,6 +132,7 @@ func Run(p Plan, trace io.Writer) Result {
 		w.after(clientInterval, func() { w.runClient(&client{id: id}) })
 	}
 	w.after(clientInterval, w.runReader)
+	w.after(operatorInterval, w.runOperator)
 
 	for w.oracle.violation == nil && len(w.events) > 0 && w.events[0].at <= p.End {
 		e := heap.Pop(&w.events).(event) //nolint:errcheck // the queue holds nothing else
@@ -150,7 +152,7 @@ func (w *world) start(n *node) {
 		o := store.Options{SegmentBytes: w.plan.SegmentBytes, ChunkBytes: w.plan.ChunkBytes}
 		log, recovered, err := store.Open(n.disk, o)
 		if errors.Is(err, store.ErrNew) {
-			if err = store.Create(n.disk, o, w.genesis(n.sessions.Snapshot())); err == nil {
+			if err = store.Create(n.disk, o, w.genesis(n)); err == nil {
 				log, recovered, err = store.Open(n.disk, o)
 			}
 		}
@@ -174,10 +176,14 @@ func (w *world) start(n *node) {
 	})
 }
 
-// genesis is the snapshot from which every member starts. It has a state like any other,
-// because a leader may send it.
-func (w *world) genesis(state []byte) raft.Snapshot {
-	s := raft.Snapshot{LastIncludedIndex: firstIndex - 1, State: state}
+// genesis is the snapshot from which a member starts. It has a state like any other,
+// because a leader may send it. A spare member knows no cluster yet.
+func (w *world) genesis(n *node) raft.Snapshot {
+	s := raft.Snapshot{State: n.sessions.Snapshot()}
+	if n.number >= w.plan.Members {
+		return s
+	}
+	s.LastIncludedIndex = firstIndex - 1
 	for i := range w.plan.Members {
 		s.Configuration.Members = append(s.Configuration.Members, raft.Member{ID: raft.MemberID(i + 1)})
 	}

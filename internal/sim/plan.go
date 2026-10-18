@@ -14,7 +14,9 @@ type Plan struct {
 	Seed    uint64 `json:"seed"`
 	Profile string `json:"profile"`
 
-	Members        int           `json:"members"`
+	Members int `json:"members"`
+	// Spares join one after the other, each in place of another member.
+	Spares         int           `json:"spares,omitempty"`
 	MaxAppendBytes int           `json:"maxAppendBytes"`
 	SegmentBytes   int           `json:"segmentBytes"`
 	CompactBytes   int           `json:"compactBytes"`
@@ -127,6 +129,40 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 			p.Faults = append(p.Faults, crash, randomStall(r, p))
 		}
 	},
+	// Members are replaced one by one. A leader that has just proposed a change is often cut
+	// off or crashes, so the next one may never have heard of it and propose another.
+	"replace": func(r *rand.Rand, p *Plan) {
+		p.Spares, p.FaultsEnd, p.End = 2+r.IntN(3), 20*time.Second, 35*time.Second
+		if r.IntN(3) == 0 {
+			p.Faults = append(p.Faults, Fault{Kind: Damage, At: during(r, p), For: time.Second, Node: r.IntN(p.Members)})
+		}
+		for range 3 + r.IntN(4) {
+			cut, crash := randomCut(r, p), randomCrash(r, p)
+			cut.When, crash.When = ChangeProposed, ChangeProposed
+			p.Faults = append(p.Faults, cut, crash, randomCut(r, p), randomCrash(r, p))
+		}
+	},
+	// Each round builds two rival removals. The first leader is cut off with its own. The
+	// next one cannot reach some of the others either, and proposes another removal with the
+	// rest. Then the first one comes back and finds those that have heard of neither. Each
+	// removal lowers the quorum, so both leaders may find one.
+	"rivals": func(r *rand.Rand, p *Plan) {
+		const round = 8 * time.Second
+		p.Members, p.Spares, p.FaultsEnd, p.End = 3, 4, 4*round, 4*round+16*time.Second
+		everyone := r.Perm(p.nodes())
+		for i := range time.Duration(4) {
+			p.Faults = append(p.Faults, Fault{
+				Kind: Cut, At: i * round, When: RemovalProposed, For: between(r, 2*time.Second, 4*time.Second),
+				Peers: everyone, Inbound: true, Outbound: true,
+			})
+			for _, when := range []Situation{LeaderElected, LeaderAtRisk} {
+				p.Faults = append(p.Faults, Fault{
+					Kind: Cut, At: i*round + time.Second, When: when, For: between(r, 3*time.Second, 6*time.Second),
+					Peers: r.Perm(p.nodes())[:3], Inbound: true, Outbound: true,
+				})
+			}
+		}
+	},
 	// Each round builds a stale read. Answers reach the leader late, then it can no longer
 	// send. The others elect a new leader, but the old one keeps hearing from its followers
 	// and does not step down. Its proof that it leads must not come from these answers.
@@ -143,6 +179,9 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 		}
 	},
 }
+
+// nodes returns the number of members that ever belong to the cluster.
+func (p Plan) nodes() int { return p.Members + p.Spares }
 
 // Profiles returns the names of all profiles.
 func Profiles() []string { return slices.Sorted(maps.Keys(profiles)) }
@@ -170,7 +209,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 		End:            24 * time.Second,
 	}
 	fill(r, &p)
-	for range p.Members {
+	for range p.nodes() {
 		p.ClockRates = append(p.ClockRates, 900+r.Int64N(200))
 	}
 	return p, nil
@@ -187,14 +226,14 @@ func randomCrash(r *rand.Rand, p *Plan) Fault {
 	if r.IntN(4) > 0 {
 		f.When, f.Skip = crashPoints[r.IntN(len(crashPoints))], r.IntN(4)
 	} else {
-		f.Node = r.IntN(p.Members)
+		f.Node = r.IntN(p.nodes())
 	}
 	return f
 }
 
 func randomCut(r *rand.Rand, p *Plan) Fault {
-	f := Fault{Kind: Cut, At: during(r, p), For: between(r, 100*time.Millisecond, 4*time.Second), Node: r.IntN(p.Members)}
-	f.Peers = r.Perm(p.Members)[:1+r.IntN(p.Members)]
+	f := Fault{Kind: Cut, At: during(r, p), For: between(r, 100*time.Millisecond, 4*time.Second), Node: r.IntN(p.nodes())}
+	f.Peers = r.Perm(p.nodes())[:1+r.IntN(p.nodes())]
 	direction := r.IntN(4)
 	f.Inbound, f.Outbound = direction != 0, direction != 1
 	return f
@@ -202,7 +241,7 @@ func randomCut(r *rand.Rand, p *Plan) Fault {
 
 func randomStall(r *rand.Rand, p *Plan) Fault {
 	kind := []FaultKind{Stall, Suspend}[r.IntN(2)]
-	return Fault{Kind: kind, At: during(r, p), For: between(r, 100*time.Millisecond, 3*time.Second), Node: r.IntN(p.Members)}
+	return Fault{Kind: kind, At: during(r, p), For: between(r, 100*time.Millisecond, 3*time.Second), Node: r.IntN(p.nodes())}
 }
 
 func during(r *rand.Rand, p *Plan) time.Duration { return between(r, 0, p.FaultsEnd) }
@@ -223,6 +262,7 @@ const (
 	forDamage
 	forRequests
 	forClients
+	forOperator
 )
 
 // random returns the generator for the decision that a and b number among those with the

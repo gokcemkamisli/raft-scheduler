@@ -54,6 +54,16 @@ const (
 	DiskFailed          Situation = "a member stops because its disk failed"
 	PowerLossAfterError Situation = "power loss after an earlier disk failure"
 	DamageFound         Situation = "a member finds damage and stops for good"
+
+	ChangeProposed     Situation = "a leader begins a change of the members"
+	RemovalProposed    Situation = "a leader begins to remove a voter"
+	ChangeInherited    Situation = "a leader is elected with an uncommitted change of the members"
+	ChangeOverwritten  Situation = "an uncommitted change of the members is overwritten"
+	RemovedMemberLeads Situation = "a member wins an election although its log ends its membership"
+	LeaderRemoved      Situation = "a leader steps down because its removal is committed"
+	TransferBegun      Situation = "a leader hands over its leadership"
+	SuccessorElected   Situation = "a chosen successor is elected"
+	LateTimeoutNow     Situation = "a successor is told to campaign after its leader is gone"
 )
 
 // Situations returns every situation a campaign must reach.
@@ -62,5 +72,6 @@ func Situations() []Situation {
 		LeaderElected, LeaderAtRisk, TornBatch, OldTermOnMajority, OldTermOverwritten, ConflictOverwritten, TwoLeaders,
 		SplitVote, VotesInTwoTerms, QuorumLost, OutcomeUnknown, PreVoteRefused, OldTermMessage, EntriesRejected, AllDown,
 		SnapshotInstalled, OldSnapshot, ReadAnswered, ReadRefused, RetryAnswered, LateCopyRefused, DiskFailed, PowerLossAfterError, DamageFound,
+		ChangeProposed, RemovalProposed, ChangeInherited, ChangeOverwritten, RemovedMemberLeads, LeaderRemoved, TransferBegun, SuccessorElected, LateTimeoutNow,
 	}, crashPoints...)
 }

@@ -49,7 +49,7 @@ func (t transport) Send(m raft.Message) {
 
 	l := link{n.number, int(m.To) - 1}
 	w.sent[l]++
-	delays := w.travel(random(w.plan.Seed, forMessages, uint64(l.from*w.plan.Members+l.to), w.sent[l]))
+	delays := w.travel(random(w.plan.Seed, forMessages, uint64(l.from*w.plan.nodes()+l.to), w.sent[l]))
 	if len(delays) == 0 {
 		w.record("drop", n, m)
 	}
@@ -96,6 +96,9 @@ func (w *world) deliver(m raft.Message, delay time.Duration) {
 			}
 			if b, ok := m.Body.(raft.InstallSnapshot); ok && b.LastIncludedIndex <= before.BaseIndex {
 				w.cover(OldSnapshot)
+			}
+			if _, ok := m.Body.(raft.TimeoutNow); ok && m.Term < before.CurrentTerm {
+				w.cover(LateTimeoutNow)
 			}
 			to.replica.Receive(w.clock(to), m)
 		})

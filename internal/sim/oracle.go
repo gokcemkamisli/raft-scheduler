@@ -2,8 +2,10 @@ package sim
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 
 const (
 	checkOneLeader     = "one leader per term"
+	checkConfiguration = "a configuration comes from the log"
+	checkStepsDown     = "a leader steps down when its removal is committed"
 	checkElected       = "a leader has a quorum of durable votes"
 	checkOneVote       = "a member votes once per term"
 	checkKeepsSynced   = "a member recovers everything it has synced"
@@ -46,7 +50,8 @@ type oracle struct {
 	leaders map[uint64]raft.MemberID
 	// candidates counts the members that asked for votes in a term.
 	candidates map[uint64]map[raft.MemberID]bool
-	committed  []committedEntry // from firstIndex on
+	successors map[uint64]raft.MemberID // chosen by the leader before
+	committed  []committedEntry         // from firstIndex on
 	// digests holds the state of the service after each command, by index, and states
 	// that of the whole state machine wherever a member has taken a snapshot.
 	digests, states map[uint64]uint64
@@ -81,10 +86,11 @@ type reign struct {
 func newOracle(w *world) *oracle {
 	return &oracle{
 		w:          w,
-		disks:      make([]store.Recovered, w.plan.Members),
+		disks:      make([]store.Recovered, w.plan.nodes()),
 		entries:    map[position]seenEntry{},
 		leaders:    map[uint64]raft.MemberID{},
 		candidates: map[uint64]map[raft.MemberID]bool{},
+		successors: map[uint64]raft.MemberID{},
 		digests:    map[uint64]uint64{},
 		states:     map[uint64]uint64{},
 		results:    map[string][]byte{},
@@ -140,6 +146,11 @@ func (o *oracle) recovered(n *node) {
 	if have := r.Batches; have < synced {
 		o.fail(checkKeepsSynced, "member %d has %d batches, had synced %d", n.id, have, synced)
 	}
+	if s := r.Snapshot; s.LastIncludedIndex >= firstIndex {
+		if index, c := o.committedConfiguration(s.LastIncludedIndex); !slices.Equal(s.Configuration.Members, c.Members) {
+			o.fail(checkConfiguration, "member %d has a snapshot at %d with %v, but entry %d is %v", n.id, s.LastIncludedIndex, s.Configuration, index, c)
+		}
+	}
 }
 
 // synced notes the batch that a member has just made durable.
@@ -189,6 +200,9 @@ func (o *oracle) overwrites(n *node, index uint64) {
 		if e.Index == index {
 			o.w.cover(ConflictOverwritten)
 		}
+		if e.Kind == raft.EntryConfiguration {
+			o.w.cover(ChangeOverwritten)
+		}
 		if o.onMajority[e.Index] == e.Term {
 			o.w.cover(OldTermOverwritten)
 			delete(o.onMajority, e.Index)
@@ -205,6 +219,7 @@ func (o *oracle) sending(n *node, m raft.Message) {
 		return hs.CurrentTerm > m.Term || hs == raft.HardState{CurrentTerm: m.Term, VotedFor: id}
 	}
 	backed := hs.CurrentTerm >= m.Term
+	o.commits(n) // A receiver may commit the same entries before the sender's turn ends.
 	switch b := m.Body.(type) {
 	case raft.StaleTerm:
 	case raft.PreVote:
@@ -220,6 +235,9 @@ func (o *oracle) sending(n *node, m raft.Message) {
 			}
 		}
 		o.candidates[m.Term][n.id] = true
+		if b.LeadershipTransfer {
+			o.successors[m.Term] = n.id
+		}
 	case raft.RequestVoteReply:
 		backed = backed && (!b.VoteGranted || votedFor(m.To))
 	case raft.AppendEntries:
@@ -267,7 +285,11 @@ func (o *oracle) observe(n *node) {
 				o.fail(checkAppendOnly, "leader %d of term %d changed entry %d", n.id, now.CurrentTerm, last.LastIndex)
 			}
 		} else {
-			o.w.cover(QuorumLost)
+			if n.raft.Configuration().IsVoter(n.id) {
+				o.w.cover(QuorumLost)
+			} else {
+				o.w.cover(LeaderRemoved)
+			}
 		}
 	}
 	if now.Role != raft.Leader {
@@ -276,6 +298,11 @@ func (o *oracle) observe(n *node) {
 	o.leads(n, now.CurrentTerm)
 	if last.Role != raft.Leader || !sameTerm {
 		o.elected(n, now)
+	}
+	if !n.raft.Configuration().IsVoter(n.id) {
+		if index, _ := o.configuration(n); index <= now.CommitIndex {
+			o.fail(checkStepsDown, "member %d has committed its removal at %d", n.id, index)
+		}
 	}
 	o.lookForFigure8(n, now)
 }
@@ -300,6 +327,19 @@ func (o *oracle) elected(n *node, now raft.Status) {
 			return
 		}
 	}
+	index, c := o.configuration(n)
+	if index > now.CommitIndex {
+		o.w.cover(ChangeInherited)
+	}
+	if have := n.raft.Configuration(); !slices.Equal(have.Members, c.Members) {
+		o.fail(checkConfiguration, "leader %d has %v, but entry %d is %v", n.id, have, index, c)
+	}
+	if !n.raft.Configuration().IsVoter(n.id) {
+		o.w.cover(RemovedMemberLeads)
+	}
+	if o.successors[now.CurrentTerm] == n.id {
+		o.w.cover(SuccessorElected)
+	}
 	r := reign{lastOldIndex: now.LastIndex}
 	for e, ok := n.raft.Entry(r.lastOldIndex); ok && e.Term == now.CurrentTerm; e, ok = n.raft.Entry(r.lastOldIndex) {
 		r.lastOldIndex--
@@ -317,6 +357,35 @@ func (o *oracle) elected(n *node, now raft.Status) {
 	} else {
 		o.w.reach(n, LeaderElected)
 	}
+}
+
+// configuration returns the latest configuration in a member's log and its index.
+func (o *oracle) configuration(n *node) (uint64, raft.Configuration) {
+	s := n.raft.Status()
+	for i := s.LastIndex; i > s.BaseIndex; i-- {
+		if e, _ := n.raft.Entry(i); e.Kind == raft.EntryConfiguration {
+			return i, o.decode(e)
+		}
+	}
+	return o.committedConfiguration(s.BaseIndex)
+}
+
+// committedConfiguration returns the configuration that was committed last up to an index.
+func (o *oracle) committedConfiguration(index uint64) (uint64, raft.Configuration) {
+	for i := index; i >= firstIndex; i-- {
+		if e := o.committed[i-firstIndex].Entry; e.Kind == raft.EntryConfiguration {
+			return i, o.decode(e)
+		}
+	}
+	return firstIndex - 1, o.w.genesis(o.w.nodes[0]).Configuration
+}
+
+func (o *oracle) decode(e raft.Entry) raft.Configuration {
+	c, err := raft.DecodeConfiguration(e.Data)
+	if err != nil {
+		o.fail(checkConfiguration, "entry %d: %v", e.Index, err)
+	}
+	return c
 }
 
 // lookForFigure8 finds a leader that has brought an old entry to a majority but none
@@ -349,7 +418,7 @@ func (o *oracle) commits(n *node) {
 	}
 	if now.BaseIndex > n.committed { // It has installed a snapshot.
 		base, _ := n.raft.Entry(now.BaseIndex)
-		if now.BaseIndex > o.committedIndex() || o.committed[now.BaseIndex-firstIndex].Term != base.Term {
+		if now.BaseIndex > o.committedIndex() || now.BaseIndex >= firstIndex && o.committed[now.BaseIndex-firstIndex].Term != base.Term {
 			o.fail(checkSameCommitted, "member %d has a snapshot at %d of term %d", n.id, base.Index, base.Term)
 		}
 		n.committed = now.BaseIndex
@@ -429,7 +498,13 @@ func (o *oracle) checkRecovered() {
 	if o.lastAcknowledged < recent {
 		o.fail(checkRecovers, "the last command was acknowledged at %v", o.lastAcknowledged)
 	}
-	for _, n := range o.w.nodes {
+	newest := slices.MaxFunc(o.w.nodes, func(a, b *node) int { return cmp.Compare(a.committed, b.committed) })
+	members := newest.raft.Configuration().Members
+	if _, ok := o.w.nextChange(newest.raft.Configuration(), 0); ok {
+		o.fail(checkRecovers, "the members are %v, not all are replaced", members)
+	}
+	for _, m := range members {
+		n := o.w.nodes[m.ID-1]
 		if !n.dead && (!n.up || n.caughtUp < recent) {
 			o.fail(checkRecovers, "member %d: up = %t, had almost all entries at %v, now %d of %d", n.id, n.up, n.caughtUp, n.committed, o.committedIndex())
 		}
