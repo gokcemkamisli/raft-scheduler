@@ -1077,9 +1077,10 @@ one format.
 `model/Lease.tla`, written before `internal/sched`.
 
 It abstracts Raft to what section 1.1 promises: a sequence of applied commands.
-Proposals wait in a set. A step applies any one of them, or loses it. A failover
-keeps the applied state, resets the leader's timers and leaves old proposals in
-the set, so an expiry proposed by a deposed leader can still arrive.
+Proposals wait in a set. A step applies any one of them, and may do so again, because
+the log can hold copies, or drops it for good. An expiry proposed by a deposed leader
+can therefore still arrive. A failover needs no step of its own: it only delays timers,
+and in the model a timer may fire at any moment after it is armed.
 
 Variables: tasks with lease, token and renewal; proposals in flight; what each
 worker believes; the highest token seen by one outside resource.
@@ -1090,7 +1091,9 @@ effect; the resource never accepts a token lower than one it has seen. One
 property is expected to **fail** and is kept to document section 7.5: "the resource
 never accepts a write from a worker without a lease".
 
-A constant removes the fencing check. TLC must then report a counterexample.
+A constant removes the fencing check. TLC must then report a counterexample. The actions
+note what they found in history variables, and the properties speak about those notes.
+A property that repeated the condition of an action would hold whatever the action does.
 
 **Conformance.** The simulator writes the applied scheduler commands with their
 results as a behaviour of the model, and TLC checks that the model allows it. This

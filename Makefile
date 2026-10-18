@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help fmt lint test sim
+.PHONY: help fmt lint test sim model
 
 help: ## Show the targets
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "%-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -16,3 +16,11 @@ test: ## Run all tests with the race detector
 
 sim: ## Simulate 4000 clusters and check that every situation occurs often enough
 	go run ./cmd/sim -runs 4000 -least 20
+
+JAVA ?= /opt/homebrew/opt/openjdk/bin/java
+TLC = cd model && $(JAVA) -XX:+UseParallelGC -cp ../tools/tla2tools.jar tlc2.TLC -workers auto -metadir $$(mktemp -d)
+
+model: ## Check the lease model, and that two properties fail as they should
+	@$(TLC) Lease.tla | grep -E 'No error has been found|violated|Error:|distinct states found, 0'
+	@$(TLC) -config NoFencing.cfg Lease.tla | grep 'CompletionHoldsTheLease is violated'
+	@$(TLC) -config WriteWithoutLease.cfg Lease.tla | grep 'OnlyTheHolderWrites is violated'
