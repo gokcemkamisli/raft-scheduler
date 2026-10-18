@@ -19,6 +19,7 @@ type ledger struct {
 	limits    session.Settings
 	sessions  map[uint64]*account
 	workflows map[uint64]*plannedWorkflow
+	ran       []Applied // The oracle compares every result with that of the scheduler.
 }
 
 type account struct {
@@ -79,7 +80,7 @@ func (l *ledger) apply(index uint64, request []byte) (session.Status, uint64, sc
 		l.sessions[index] = &account{owner: owner, activity: index}
 		return session.Done, index, sched.Result{}
 	case session.KindUnnumbered:
-		return session.Done, 0, l.run(index, q.Rest)
+		return session.Done, 0, l.record(index, q.Rest)
 	case session.KindClose, session.KindExpire, session.KindCommand:
 	}
 	if a == nil {
@@ -107,16 +108,22 @@ func (l *ledger) apply(index uint64, request []byte) (session.Status, uint64, sc
 		}
 		return session.Done, q.Session, a.result
 	}
-	a.seq, a.activity, a.result = q.Seq, index, l.run(index, q.Rest)
+	a.seq, a.activity, a.result = q.Seq, index, l.record(index, q.Rest)
 	return session.Done, q.Session, a.result
 }
 
-func (l *ledger) run(index uint64, command []byte) sched.Result {
-	stale := sched.Result{Status: sched.StaleLease}
+func (l *ledger) record(index uint64, command []byte) sched.Result {
 	c, err := sched.DecodeCommand(command)
 	if err != nil {
 		return sched.Result{Status: sched.Invalid}
 	}
+	r := l.run(index, c)
+	l.ran = append(l.ran, Applied{c, r})
+	return r
+}
+
+func (l *ledger) run(index uint64, c sched.Command) sched.Result {
+	stale := sched.Result{Status: sched.StaleLease}
 	switch c.Kind {
 	case sched.Submit:
 		return l.submit(index, c.Tasks)

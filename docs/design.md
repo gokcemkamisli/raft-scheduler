@@ -1105,10 +1105,12 @@ A constant removes the fencing check. TLC must then report a counterexample. The
 note what they found in history variables, and the properties speak about those notes.
 A property that repeated the condition of an action would hold whatever the action does.
 
-**Conformance.** The simulator writes the applied scheduler commands with their
-results as a behaviour of the model, and TLC checks that the model allows it. This
-ties the code to the model for the runs that are checked. It is not a proof that
-the code refines the model.
+**Conformance.** `model/Trace.tla` follows what simulated schedulers did. An accepted command
+must be a step of the model with the same token, and a refused one must not be possible in
+the model at that moment. TLC stops at the first event that fits neither. The model knows
+tasks but no workflows, so the simulator writes only workflows with a single task, for which
+both are the same. This ties the code to the model for the runs that are checked. It is not a
+proof that the code refines the model.
 
 ## 10. Test plan
 

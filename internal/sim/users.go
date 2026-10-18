@@ -13,6 +13,7 @@ const (
 	submitters = 4
 	workers    = 5
 	pollTime   = 700 * time.Millisecond
+	maxResult  = 11 // bytes. Some tasks allow only 10.
 )
 
 var taskTypes = []string{"a", "b"}
@@ -131,7 +132,7 @@ func (k *worker) next(r *rand.Rand) *request {
 		token := k.token
 		k.token = 0
 		// Whether it was accepted or not, the task is no longer this worker's.
-		q := k.do(sched.CompleteTask(token, r.IntN(8) > 0, make([]byte, r.IntN(12))), func(sched.Result) {})
+		q := k.do(sched.CompleteTask(token, r.IntN(8) > 0, make([]byte, r.IntN(maxResult+1))), func(sched.Result) {})
 		q.mayGiveUp = true
 		q.lost = func() { k.token = token } // It sends the completion again in a new session.
 		return q
