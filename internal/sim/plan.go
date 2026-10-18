@@ -24,6 +24,9 @@ type Plan struct {
 	KeepEntries    uint64        `json:"keepEntries"`
 	TotalBytes     int           `json:"totalBytes"` // that all workflows may take
 	MaxDelay       time.Duration `json:"maxDelay"`
+	// Steady gives every message the same delay. So messages that are sent together arrive
+	// together and in order, as on a good connection.
+	Steady bool `json:"steady,omitempty"`
 	// Loss, Duplicates and Late are chances per thousand messages. A late one can arrive
 	// several elections after it was sent.
 	Loss       int `json:"loss"`
@@ -205,6 +208,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 		KeepEntries:    []uint64{0, 3, 50}[r.IntN(3)],
 		TotalBytes:     []int{3000, 1 << 20}[r.IntN(2)],
 		MaxDelay:       between(r, 2*time.Millisecond, 80*time.Millisecond),
+		Steady:         r.IntN(3) == 0,
 		Loss:           r.IntN(60),
 		Duplicates:     r.IntN(60),
 		Late:           r.IntN(100),

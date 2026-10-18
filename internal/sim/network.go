@@ -64,6 +64,9 @@ func (t transport) Send(m raft.Message) {
 // travel returns after which times the copies of something sent now arrive.
 func (w *world) travel(fate *rand.Rand) (delays []time.Duration) {
 	delay := between(fate, 0, w.plan.MaxDelay)
+	if w.plan.Steady {
+		delay = w.plan.MaxDelay
+	}
 	if w.now < w.plan.FaultsEnd {
 		if fate.IntN(1000) < w.plan.Loss {
 			return nil

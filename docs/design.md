@@ -990,6 +990,11 @@ rest of the run mostly unchanged, which shrinking needs.
 Requests of clients travel like messages: they are delayed, lost, duplicated and late.
 Without that, a copy of a command never arrives after a later one.
 
+In a third of the runs every message takes the same time, as on a good connection. Then
+messages that are sent together arrive together and are handled in one turn. With only
+random delays the simulator missed a leader that repeated the same entries for ever,
+because the answers of one turn undid each other.
+
 A cut link also loses what is on its way. Otherwise a new leader's first messages always
 reach everyone, and the entry that only one member has, which Figure 8 needs, never
 exists. A small share of the messages is late by up to four seconds, so that it arrives
@@ -1158,6 +1163,7 @@ before.
 | Configuration change before a commit in the term | a new leader has every committed entry; same entry committed | 3 |
 | Installed snapshot keeps the receiver's old configuration | a configuration comes from the log | 3 |
 | Removed member may not campaign after a restart | a unit test guards it. It stops the cluster only if the leader that removed the member is lost for good, which 1 of 400 runs reached | 3 |
+| Rejections that arrive together undo each other | the cluster recovers when faults stop | 3 |
 | Completion accepted after the lease has expired | only the active lease completes a task | 4 |
 | Expiry ignores the renewal | a command does what the design says | 4 |
 
