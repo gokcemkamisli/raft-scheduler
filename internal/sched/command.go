@@ -103,13 +103,13 @@ func DecodeCommand(b []byte) (Command, error) {
 	c := Command{Kind: CommandKind(d.byte())}
 	switch c.Kind {
 	case Submit:
-		for range d.length() {
+		for range d.items() {
 			c.Tasks = append(c.Tasks, decodeTaskSpec(&d))
 		}
 	case Cancel:
 		c.Workflow = d.uint()
 	case Claim:
-		for range d.length() {
+		for range d.items() {
 			c.Types = append(c.Types, d.string())
 		}
 	case Renew:
@@ -137,7 +137,7 @@ func (t TaskSpec) encodeSpec(e *encoder) {
 
 func decodeTaskSpec(d *decoder) TaskSpec {
 	t := TaskSpec{Type: d.string(), Payload: d.bytes()}
-	for range d.length() {
+	for range d.items() {
 		t.Dependencies = append(t.Dependencies, d.int())
 	}
 	t.MaxAttempts, t.MaxResultBytes = d.int(), d.int()

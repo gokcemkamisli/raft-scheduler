@@ -54,8 +54,19 @@ func (d *decoder) atMost(v, max uint64) int {
 
 func (d *decoder) int() int { return d.atMost(d.uint(), math.MaxInt64) }
 
-// length reads the number of values that follow. Each takes a byte at least, so a small
-// input cannot ask for much memory.
+// items reads how many items follow and lets the caller read each of them. It stops at the
+// first error, or a small input could ask for much memory.
+func (d *decoder) items() func(yield func(int) bool) {
+	return func(yield func(int) bool) {
+		for i := range d.length() {
+			if d.err != nil || !yield(i) {
+				return
+			}
+		}
+	}
+}
+
+// length reads a number of items or bytes that follow. Each item takes a byte at least.
 func (d *decoder) length() int {
 	v := d.uint()
 	return d.atMost(v, uint64(len(d.rest))) // of the rest after v

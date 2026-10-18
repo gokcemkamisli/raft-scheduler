@@ -381,6 +381,13 @@ func TestIncompleteCommandsAreRefused(t *testing.T) {
 	}
 }
 
+func TestDecodingStopsAtTheFirstError(t *testing.T) {
+	command := append([]byte{byte(Submit), 100}, bytes.Repeat([]byte{0xff}, 100)...)
+	if c, err := DecodeCommand(command); err == nil || len(c.Tasks) > 1 {
+		t.Errorf("decoded %d tasks, error %v; want one at most and an error", len(c.Tasks), err)
+	}
+}
+
 func TestSchedulerKeepsNothingOfItsInput(t *testing.T) {
 	l := newLog(t, small())
 	command := SubmitWorkflow([]TaskSpec{{Type: "a", Payload: []byte("payload"), MaxAttempts: 1, MaxResultBytes: 10}})
