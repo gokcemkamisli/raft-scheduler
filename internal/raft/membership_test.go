@@ -2,6 +2,8 @@ package raft
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 )
@@ -12,7 +14,7 @@ type cluster map[MemberID]*Raft
 func (c cluster) settle(now time.Duration) {
 	for busy := true; busy; {
 		busy = false
-		for id := MemberID(1); int(id) <= len(c); id++ {
+		for _, id := range slices.Sorted(maps.Keys(c)) {
 			sent, _ := drain(c[id])
 			for _, m := range sent {
 				busy = true
@@ -121,7 +123,14 @@ func TestImpossibleChanges(t *testing.T) {
 	alone.Tick(longSilence)
 	drain(alone)
 	if _, _, err := alone.ProposeChange(Change{Kind: Remove, ID: 1}); !errors.Is(err, ErrImpossibleChange) {
-		t.Errorf("removing the last voter: error = %v, want ErrImpossibleChange", err)
+		t.Errorf("removing the last member: error = %v, want ErrImpossibleChange", err)
+	}
+	if _, _, err := alone.ProposeChange(Change{Kind: AddLearner, ID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	drain(alone)
+	if _, _, err := alone.ProposeChange(Change{Kind: Remove, ID: 1}); !errors.Is(err, ErrImpossibleChange) {
+		t.Errorf("leaving only a learner: error = %v, want ErrImpossibleChange", err)
 	}
 }
 
@@ -235,5 +244,88 @@ func TestLearnerVotes(t *testing.T) {
 	sent, _ := drain(r)
 	if votes := bodies[RequestVoteReply](sent); len(votes) != 1 || !votes[0].VoteGranted {
 		t.Errorf("votes = %v, want one granted", votes)
+	}
+}
+
+func TestLearnersDoNotKeepALeaderInOffice(t *testing.T) {
+	r := leaderOfTerm1(t)
+	for _, id := range []MemberID{4, 5} {
+		index, _, err := r.ProposeChange(Change{Kind: AddLearner, ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		drain(r)
+		r.Step(r.now, success(index, 0))
+		drain(r)
+	}
+	now := r.now + electionTimeout
+	for _, id := range []MemberID{4, 5} {
+		m := success(1, 0)
+		m.From = id
+		r.Step(now, m)
+	}
+	r.Tick(now)
+	if r.role != Follower {
+		t.Errorf("the member is a %v although no voter answers", r.role)
+	}
+}
+
+// Member 3 has been promoted with its own vote, then member 1 died. Member 2 has not heard
+// of it, but without its vote there would be no leader again.
+func TestVoteCountsForACandidateThatIsStillKnownAsLearner(t *testing.T) {
+	s := snapshot(1, 0, "")
+	s.Configuration = Configuration{Members: []Member{{ID: 1}, {ID: 2}, {ID: 3, Learner: true}}}
+	promotion := configurationEntry(2, 1, Member{ID: 1}, Member{ID: 2}, Member{ID: 3})
+	hs := HardState{CurrentTerm: 1}
+	c := cluster{
+		2: New(newMember(2, 0, hs).Options, State{HardState: hs, Snapshot: s}, 0),
+		3: New(newMember(3, 0, hs).Options, State{HardState: hs, Snapshot: s, Entries: []Entry{promotion}}, 0),
+	}
+	c[3].Tick(longSilence)
+	c.settle(longSilence)
+	if c[3].role != Leader || c[3].commitIndex != 3 {
+		t.Errorf("member 3 is a %v and has committed %d, want a leader and 3", c[3].role, c[3].commitIndex)
+	}
+}
+
+func TestMemberThatIsBeingRemovedNeedsTheOthersVotes(t *testing.T) {
+	s := snapshot(1, 0, "")
+	hs := HardState{CurrentTerm: 1}
+	removal := configurationEntry(2, 1, Member{ID: 2}, Member{ID: 3})
+	r := New(newMember(1, 3, hs).Options, State{HardState: hs, Snapshot: s, Entries: []Entry{removal}}, 0)
+	r.Tick(longSilence)
+	drain(r)
+	for _, voter := range []MemberID{2, 3} {
+		if r.role != PreCandidate {
+			t.Fatalf("before the pre-vote of member %d it is a %v", voter, r.role)
+		}
+		r.Step(r.now, Message{From: voter, To: 1, Term: 2, Body: PreVoteReply{VoteGranted: true}})
+	}
+	if r.role != Candidate {
+		t.Errorf("with both pre-votes it is a %v, want a candidate", r.role)
+	}
+}
+
+func TestLeaderKeepsWhatALearnerNeeds(t *testing.T) {
+	r := leaderOfTerm1(t)
+	from := func(id MemberID, matchIndex uint64) {
+		m := success(matchIndex, 0)
+		m.From = id
+		r.Step(r.now, m)
+		drain(r)
+	}
+	if _, _, err := r.ProposeChange(Change{Kind: AddLearner, ID: 4}); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		propose(t, r, "")
+	}
+	drain(r)
+	from(2, 8)
+	from(3, 8)
+	from(4, 5)
+	r.Compact(r.NextSnapshot(0))
+	if got := r.log.base(); got != 5 {
+		t.Errorf("the log starts after %d, but the learner has only 5 entries", got)
 	}
 }

@@ -434,3 +434,15 @@ func TestQuorumIgnoresLearners(t *testing.T) {
 		t.Error("an empty configuration has a quorum")
 	}
 }
+
+func TestOrdinaryElectionRespectsTheLeader(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	r.Tick(longSilence)
+	drain(r)
+	r.Step(r.now, Message{From: 2, To: 1, Term: 1, Body: PreVoteReply{VoteGranted: true}})
+	sent, _ := drain(r)
+	requests := bodies[RequestVote](sent)
+	if len(requests) != 2 || requests[0].LeadershipTransfer {
+		t.Errorf("requests = %+v, want two that are no leadership transfer", requests)
+	}
+}
