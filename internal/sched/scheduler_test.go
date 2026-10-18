@@ -381,6 +381,26 @@ func TestIncompleteCommandsAreRefused(t *testing.T) {
 	}
 }
 
+func TestSchedulerKeepsNothingOfItsInput(t *testing.T) {
+	l := newLog(t, small())
+	command := SubmitWorkflow([]TaskSpec{{Type: "a", Payload: []byte("payload"), MaxAttempts: 1, MaxResultBytes: 10}})
+	l.want(command, OK)
+	completion := CompleteTask(l.want(claim(), OK).Token, true, []byte("result"))
+	l.want(completion, OK)
+	want := l.Snapshot()
+	clear(command)
+	clear(completion)
+	state := l.Snapshot()
+	restored := New(small())
+	restored.Restore(state)
+	clear(state)
+	for _, s := range []*Scheduler{l.Scheduler, restored} {
+		if !bytes.Equal(s.Snapshot(), want) {
+			t.Error("the state changes with a buffer that it was read from")
+		}
+	}
+}
+
 func FuzzApply(f *testing.F) {
 	for _, command := range everyKind() {
 		f.Add(command)

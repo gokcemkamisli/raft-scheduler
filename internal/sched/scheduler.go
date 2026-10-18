@@ -353,7 +353,7 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
 	w, t := s.workflows[ref.workflow], s.task(ref)
 	before := t.cost()
 	delete(s.leases, t.Token)
-	t.State, t.Result = TaskSucceeded, slices.Clone(result)
+	t.State, t.Result = TaskSucceeded, result
 	s.used += t.cost() - before
 	if slices.ContainsFunc(w.Tasks, func(t Task) bool { return t.State != TaskSucceeded }) {
 		s.unblock(index, w)

@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -83,14 +84,18 @@ func (d *decoder) bool() bool {
 
 func (d *decoder) duration() time.Duration { return time.Duration(d.int()) }
 
-func (d *decoder) bytes() []byte {
+// bytes returns a copy. A part of the input would keep all of it in memory, and a snapshot is
+// much larger than a payload.
+func (d *decoder) bytes() []byte { return bytes.Clone(d.next()) }
+
+func (d *decoder) string() string { return string(d.next()) }
+
+func (d *decoder) next() []byte {
 	n := d.length()
-	v := d.rest[:n:n]
+	v := d.rest[:n]
 	d.rest = d.rest[n:]
 	return v
 }
-
-func (d *decoder) string() string { return string(d.bytes()) }
 
 // end returns an error if a value was malformed or something is left.
 func (d *decoder) end() error {
