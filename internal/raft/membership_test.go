@@ -247,6 +247,18 @@ func TestLearnerVotes(t *testing.T) {
 	}
 }
 
+func TestRemovalMustLeaveAQuorumThatAnswers(t *testing.T) {
+	r := leaderOfTerm1(t)
+	r.now += electionTimeout
+	r.Step(r.now, success(2, 0)) // Only member 2 still answers.
+	if _, _, err := r.ProposeChange(Change{Kind: Remove, ID: 2}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("removing the last voter that answers: err = %v, want ErrNotReady", err)
+	}
+	if _, _, err := r.ProposeChange(Change{Kind: Remove, ID: 3}); err != nil {
+		t.Errorf("removing the voter that is gone: %v", err)
+	}
+}
+
 func TestLearnersDoNotKeepALeaderInOffice(t *testing.T) {
 	r := leaderOfTerm1(t)
 	for _, id := range []MemberID{4, 5} {

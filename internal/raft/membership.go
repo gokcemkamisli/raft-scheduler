@@ -7,7 +7,8 @@ import (
 
 var (
 	// ErrNotReady means that a change of the members has to wait: for an earlier change, for
-	// the first commit of a new leader, or for a learner that is behind.
+	// the first commit of a new leader, for a learner that is behind, or for voters that do
+	// not answer.
 	ErrNotReady = errors.New("not ready for this change of the members, try again later")
 	// ErrImpossibleChange means that the change does not fit the current members.
 	ErrImpossibleChange = errors.New("the change does not fit the current members")
@@ -79,6 +80,11 @@ func (r *Raft) after(c Change) (Configuration, error) {
 	next := Configuration{Members: members}
 	if !slices.ContainsFunc(members, func(m Member) bool { return !m.Learner }) {
 		return Configuration{}, ErrImpossibleChange // Nobody could ever commit it.
+	}
+	// With another voter gone, those that are left might never commit the change, and never
+	// elect a leader again. Adding a learner leaves the quorum as it is.
+	if c.Kind != AddLearner && !next.HasQuorum(r.heardRecently) {
+		return Configuration{}, ErrNotReady
 	}
 	return next, nil
 }
