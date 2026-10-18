@@ -52,8 +52,8 @@ type Service struct {
 	scheduler *sched.Scheduler
 	pollTime  time.Duration
 
-	timers   *timer.Table[sched.Timer]
-	timeouts *timer.Table[session.Timer]
+	timers   *timer.Table[sched.Timer]   // of tasks and workflows
+	timeouts *timer.Table[session.Timer] // of idle sessions
 	polls    []poll
 	claiming map[string]int // proposed claims without an answer, by task type
 }
@@ -127,7 +127,9 @@ func (s *Service) EndTurn(now time.Duration) error {
 		return err
 	}
 	if s.propose(now) {
-		return s.replica.EndTurn(now) // Without waiting for the next input.
+		// Send the proposals now and not with the next input. What their commit makes possible
+		// is for a later turn.
+		return s.replica.EndTurn(now)
 	}
 	return nil
 }
@@ -149,8 +151,9 @@ func (s *Service) propose(now time.Duration) (proposed bool) {
 		switch {
 		case !leading:
 			p.done(Lease{}, raft.ErrNotLeader)
-		// Whether a session has ended is for the log to decide. This member may not know yet
-		// that it was opened.
+		// A settled claim gets its answer from the session without a ready task. Whether a
+		// session has ended is for the log to decide: this member may not know yet that it
+		// was opened.
 		case s.sessions.Settled(p.session, p.seq) || s.canClaim(p.types):
 			s.claim(p)
 			proposed = true

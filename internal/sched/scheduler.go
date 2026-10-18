@@ -76,6 +76,7 @@ func (s Settings) validateTask(position int, t TaskSpec) error {
 		return fmt.Errorf("%d dependencies, want at most %d", len(t.Dependencies), s.Dependencies)
 	}
 	for i, dependency := range t.Dependencies {
+		// This rules out cycles as well.
 		if dependency < 0 || dependency >= position {
 			return fmt.Errorf("dependency on task %d, want an earlier one", dependency)
 		}
@@ -158,7 +159,8 @@ func New(s Settings) *Scheduler {
 func (s *Scheduler) task(ref taskRef) *Task { return &s.workflows[ref.workflow].Tasks[ref.position] }
 
 // Apply runs the command of the log entry at index and returns the encoded Result. It
-// returns nil if a claim has found nothing. It accepts any bytes.
+// returns nil if a claim has found nothing: the session then does not count the claim as run,
+// so that it can be repeated under the same number. Apply accepts any bytes.
 func (s *Scheduler) Apply(index uint64, b []byte) []byte {
 	c, err := DecodeCommand(b)
 	if err != nil {
@@ -227,7 +229,8 @@ func (s *Scheduler) cancel(id uint64) Result {
 	return Result{Status: OK, Workflow: id}
 }
 
-// end finishes a workflow and gives up the tasks that have not finished.
+// end finishes a workflow and gives up the tasks that have not finished, with the space that
+// was reserved for their results.
 func (s *Scheduler) end(w *Workflow, state WorkflowState) {
 	before := w.cost()
 	w.State = state
@@ -325,6 +328,7 @@ func (s *Scheduler) renew(token uint64) Result {
 }
 
 // complete is where fencing happens: only the lease that is active now can end the attempt.
+// OK means that it did, not that the task has succeeded.
 func (s *Scheduler) complete(index uint64, c Command) Result {
 	ref, ok := s.leases[c.Token]
 	if !ok {
