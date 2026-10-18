@@ -84,7 +84,7 @@ func (w *world) request(c *client, n *node, q *request) {
 func (c *client) next(r *rand.Rand) *request {
 	switch {
 	case c.session == 0:
-		return &request{data: session.Open()}
+		return &request{data: session.Open(session.Client)}
 	case r.IntN(40) == 0:
 		return &request{data: session.Close(c.session), closes: true}
 	}

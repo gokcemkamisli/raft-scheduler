@@ -4,15 +4,21 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
-// journal is a service that remembers all its commands.
+func small() Settings { return Settings{Clients: 2, Workers: 1, Timeout: time.Minute} }
+
+// journal is a service that remembers all its commands. The command "none" finds nothing.
 type journal struct{ commands []byte }
 
 func (j *journal) Apply(index uint64, command []byte) []byte {
+	if string(command) == "none" {
+		return nil
+	}
 	j.commands = append(j.commands, command...)
 	return fmt.Appendf(nil, "%s at %d", command, index)
 }
@@ -75,6 +81,31 @@ func TestCommandRunsOnce(t *testing.T) {
 			{7, Command(2, 2, []byte("b")), Answer{Status: Expired, Session: 2}},
 			{8, Close(2), Answer{Status: Expired, Session: 2}},
 		}, "a"},
+		{"a command that finds nothing can run again", []step{
+			{4, Command(2, 1, []byte("none")), done(2, "")},
+			{5, Command(2, 1, []byte("a")), done(2, "a at 5")},
+			{6, Command(2, 1, []byte("a")), done(2, "a at 5")},
+			{7, Command(2, 2, []byte("none")), done(2, "")},
+			{8, Command(2, 1, []byte("a")), Answer{Status: Superseded, Session: 2}},
+		}, "a"},
+		{"an idle session", []step{
+			{4, Command(2, 1, []byte("a")), done(2, "a at 4")},
+			{5, Expire(Timer{2, 2}), Answer{Status: Superseded, Session: 2}}, // before the command
+			{6, Command(2, 1, []byte("a")), done(2, "a at 4")},
+			{7, Expire(Timer{2, 4}), done(2, "")}, // A retry is no activity.
+			{8, Command(2, 1, []byte("a")), Answer{Status: Expired, Session: 2}},
+			{9, Expire(Timer{2, 4}), Answer{Status: Expired, Session: 2}},
+		}, "a"},
+		{"clients and workers have places of their own", []step{
+			{4, Open(Client), Answer{Status: Full}},
+			{5, Open(Worker), done(5, "")},
+			{6, Open(Worker), Answer{Status: Full}},
+			{7, Close(5), done(5, "")},
+			{8, Open(Client), Answer{Status: Full}},
+			{9, Expire(Timer{3, 3}), done(3, "")},
+			{10, Open(Client), done(10, "")},
+			{11, Open(Client), Answer{Status: Full}},
+		}, ""},
 		{"an unknown session", []step{
 			{4, Command(9, 1, []byte("a")), Answer{Status: Expired, Session: 9}},
 		}, ""},
@@ -83,6 +114,8 @@ func TestCommandRunsOnce(t *testing.T) {
 			{5, encode(99, 2, 1, []byte("a")), Answer{Status: Malformed, Session: 2}},
 			{6, []byte("short"), Answer{Status: Malformed}},
 			{7, nil, Answer{Status: Malformed}},
+			{8, Open(9), Answer{Status: Malformed}},
+			{9, encode(kindOpen, 0, 0, nil), Answer{Status: Malformed}},
 		}, ""},
 	}
 	for _, tt := range tests {
@@ -90,13 +123,13 @@ func TestCommandRunsOnce(t *testing.T) {
 		for restart := range len(tt.steps) + 1 {
 			t.Run(fmt.Sprintf("%s/restart after %d", tt.name, restart), func(t *testing.T) {
 				j := &journal{}
-				s := New(j)
-				run(t, s, []step{{2, Open(), done(2, "")}, {3, Open(), done(3, "")}})
+				s := New(small(), j)
+				run(t, s, []step{{2, Open(Client), done(2, "")}, {3, Open(Client), done(3, "")}})
 				run(t, s, tt.steps[:restart])
 				state := s.Snapshot()
 				j = &journal{}
-				s = New(j)
-				run(t, s, []step{{99, Open(), done(99, "")}}) // Restore must remove this one.
+				s = New(DefaultSettings(), j)                       // Those in the snapshot count.
+				run(t, s, []step{{99, Open(Client), done(99, "")}}) // Restore must remove this one.
 				s.Restore(state)
 				if diff := cmp.Diff(state, s.Snapshot()); diff != "" {
 					t.Errorf("snapshot after the restart (-want +got):\n%s", diff)
@@ -110,14 +143,37 @@ func TestCommandRunsOnce(t *testing.T) {
 	}
 }
 
+func TestTimeoutStartsAgainWithEachCommand(t *testing.T) {
+	s := New(small(), &journal{})
+	want := func(name string, got []Timer, want ...Timer) {
+		t.Helper()
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("%s timers (-want +got):\n%s", name, diff)
+		}
+	}
+	s.Apply(2, Open(Client))
+	s.Apply(3, Open(Client))
+	want("new", s.TakeNew(), Timer{2, 2}, Timer{3, 3})
+	s.Apply(4, Command(2, 1, []byte("a")))
+	s.Apply(5, Command(2, 1, []byte("a")))
+	want("new", s.TakeNew(), Timer{2, 4})
+	want("armed", s.Armed(), Timer{2, 4}, Timer{3, 3})
+	if _, armed := s.Duration(Timer{2, 2}); armed {
+		t.Error("the timeout from before the command is still armed")
+	}
+	if d, armed := s.Duration(Timer{2, 4}); !armed || d != time.Minute {
+		t.Errorf("timeout = %v, %v; want a minute", d, armed)
+	}
+}
+
 func FuzzApplyNeverPanics(f *testing.F) {
-	for _, request := range [][]byte{Open(), Close(2), Command(2, 1, []byte("a"))} {
+	for _, request := range [][]byte{Open(Client), Close(2), Command(2, 1, []byte("a")), Expire(Timer{2, 2})} {
 		f.Add(request)
 	}
 	f.Fuzz(func(t *testing.T, request []byte) {
-		s := New(&journal{})
-		s.Apply(2, Open())
-		if a := DecodeAnswer(s.Apply(3, request)); a.Status < Done || a.Status > Malformed {
+		s := New(small(), &journal{})
+		s.Apply(2, Open(Client))
+		if a := DecodeAnswer(s.Apply(3, request)); a.Status < Done || a.Status > Malformed || a.Status == Full {
 			t.Errorf("status = %d", a.Status)
 		}
 	})

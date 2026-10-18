@@ -148,7 +148,7 @@ func (w *world) start(n *node) {
 	n.life++
 	w.guard(n, func() {
 		n.register = &register{}
-		n.sessions = session.New(service{w, n})
+		n.sessions = session.New(session.DefaultSettings(), service{w, n})
 		o := store.Options{SegmentBytes: w.plan.SegmentBytes, ChunkBytes: w.plan.ChunkBytes}
 		log, recovered, err := store.Open(n.disk, o)
 		if errors.Is(err, store.ErrNew) {
