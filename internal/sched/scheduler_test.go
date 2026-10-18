@@ -67,8 +67,8 @@ func (l *log) check() {
 	if l.used > l.settings.TotalBytes {
 		l.Fatalf("index %d: %d bytes used of %d", l.index, l.used, l.settings.TotalBytes)
 	}
-	for _, timer := range l.armed() {
-		if _, ok := l.duration(timer); !ok {
+	for _, timer := range l.Armed() {
+		if _, ok := l.Duration(timer); !ok {
 			l.Fatalf("index %d: %+v is listed as armed, but is not", l.index, timer)
 		}
 	}
@@ -320,7 +320,7 @@ func TestRandomCommandsKeepTheSchedulerConsistent(t *testing.T) {
 				case 5:
 					l.do(RenewLease(pick(tokens)))
 				case 6:
-					if timers := l.armed(); len(timers) > 0 {
+					if timers := l.Armed(); len(timers) > 0 {
 						l.want(TimerFired(timers[r.IntN(len(timers))]), OK)
 					}
 				case 7:
@@ -331,6 +331,26 @@ func TestRandomCommandsKeepTheSchedulerConsistent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEveryWaitArmsATimer(t *testing.T) {
+	l := newLog(t, small())
+	want := func(timers ...Timer) {
+		t.Helper()
+		if diff := cmp.Diff(timers, l.TakeNew()); diff != "" {
+			t.Fatalf("new timers (-want +got):\n%s", diff)
+		}
+	}
+	id := l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
+	want()
+	token := l.want(claim(), OK).Token
+	want(Timer{Kind: LeaseExpired, ID: token}, Timer{Kind: AttemptExpired, ID: token})
+	l.want(RenewLease(token), OK)
+	want(Timer{Kind: LeaseExpired, ID: token, Version: 1})
+	l.want(CompleteTask(token, false, nil), OK)
+	want(Timer{Kind: BackoffOver, ID: id, Version: 1})
+	l.want(CancelWorkflow(id), OK)
+	want(Timer{Kind: RetentionOver, ID: id})
 }
 
 func FuzzApply(f *testing.F) {

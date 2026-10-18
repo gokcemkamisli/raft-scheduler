@@ -1,7 +1,6 @@
 package sched
 
 import (
-	"container/heap"
 	"fmt"
 	"time"
 )
@@ -30,8 +29,8 @@ type Timer struct {
 	Version uint64 // the renewals of a lease, or the attempts of a task
 }
 
-// duration returns how long an armed timer takes, or false if it is not armed.
-func (s *Scheduler) duration(t Timer) (time.Duration, bool) {
+// Duration returns how long an armed timer takes, or false if it is not armed.
+func (s *Scheduler) Duration(t Timer) (time.Duration, bool) {
 	switch t.Kind {
 	case LeaseExpired:
 		ref, ok := s.leases[t.ID]
@@ -66,7 +65,7 @@ func (s Settings) backoff(attempts int) time.Duration {
 // fire applies a timer. Whatever the leader has measured, only one that is still armed has
 // an effect.
 func (s *Scheduler) fire(index uint64, t Timer) Result {
-	if _, armed := s.duration(t); !armed {
+	if _, armed := s.Duration(t); !armed {
 		return Result{Status: NotFound}
 	}
 	switch t.Kind {
@@ -86,8 +85,15 @@ func (s *Scheduler) fire(index uint64, t Timer) Result {
 
 func (s *Scheduler) arm(timers ...Timer) { s.newTimers = append(s.newTimers, timers...) }
 
-// armed returns every armed timer.
-func (s *Scheduler) armed() (timers []Timer) {
+// TakeNew returns the timers that were armed since the last call. Some may no longer be.
+func (s *Scheduler) TakeNew() []Timer {
+	timers := s.newTimers
+	s.newTimers = nil
+	return timers
+}
+
+// Armed returns every armed timer.
+func (s *Scheduler) Armed() (timers []Timer) {
 	for _, w := range s.sortedWorkflows() {
 		if w.state != WorkflowRunning {
 			timers = append(timers, Timer{Kind: RetentionOver, ID: w.id})
@@ -103,65 +109,4 @@ func (s *Scheduler) armed() (timers []Timer) {
 		}
 	}
 	return timers
-}
-
-// retryInterval is after what time a timer that is still armed fires again. The proposal
-// may have been refused, for example during a leadership transfer.
-const retryInterval = time.Second
-
-// Timers measures the armed timers of a scheduler on the clock of the leader. A new leader
-// starts all of them again, so a timer can fire late, but never early.
-type Timers struct {
-	scheduler *Scheduler
-	leading   bool
-	waiting   timerHeap
-}
-
-// NewTimers returns the timers of a scheduler.
-func NewTimers(s *Scheduler) *Timers { return &Timers{scheduler: s} }
-
-// Due returns the timers whose time has passed. The leader has to propose them. Due must be
-// called after each turn, by followers too.
-func (t *Timers) Due(now time.Duration, leading bool) (due []Timer) {
-	begun := t.scheduler.newTimers
-	t.scheduler.newTimers = nil
-	switch {
-	case !leading:
-		t.leading, t.waiting = false, nil
-		return nil
-	case !t.leading:
-		t.leading = true
-		begun = t.scheduler.armed()
-	}
-	for _, timer := range begun {
-		if d, armed := t.scheduler.duration(timer); armed {
-			heap.Push(&t.waiting, waitingTimer{timer, now + d})
-		}
-	}
-	for len(t.waiting) > 0 && t.waiting[0].deadline <= now {
-		w := heap.Pop(&t.waiting).(waitingTimer) //nolint:errcheck // the heap holds nothing else
-		if _, armed := t.scheduler.duration(w.Timer); armed {
-			due = append(due, w.Timer)
-			heap.Push(&t.waiting, waitingTimer{w.Timer, now + retryInterval})
-		}
-	}
-	return due
-}
-
-type waitingTimer struct {
-	Timer
-	deadline time.Duration
-}
-
-type timerHeap []waitingTimer
-
-func (h timerHeap) Len() int           { return len(h) }
-func (h timerHeap) Less(i, j int) bool { return h[i].deadline < h[j].deadline }
-func (h timerHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *timerHeap) Push(x any)        { *h = append(*h, x.(waitingTimer)) } //nolint:errcheck // only from Due
-func (h *timerHeap) Pop() any {
-	old := *h
-	last := old[len(old)-1]
-	*h = old[:len(old)-1]
-	return last
 }
