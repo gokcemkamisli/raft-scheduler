@@ -202,9 +202,11 @@ func TestInvalidRequestsAreRefused(t *testing.T) {
 	if a := m.claim(id, 1); !errors.Is(a.err, ErrInvalid) {
 		t.Errorf("error of a claim for no type = %v, want ErrInvalid", a.err)
 	}
-	m.do(id, 1, sched.CancelWorkflow(99))
-	if a := m.claim(id, 1, "a"); !errors.Is(a.err, ErrInvalid) {
-		t.Errorf("error of a claim with the number of another command = %v, want ErrInvalid", a.err)
+	for seq, command := range [][]byte{sched.CancelWorkflow(99), submission(sched.TaskSpec{})} {
+		m.do(id, uint64(seq+1), command)
+		if a := m.claim(id, uint64(seq+1), "a"); !errors.Is(a.err, ErrInvalid) {
+			t.Errorf("error of a claim with the number of another command = %v, want ErrInvalid", a.err)
+		}
 	}
 }
 

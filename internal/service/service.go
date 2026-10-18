@@ -191,8 +191,8 @@ func (s *Service) claim(p poll) {
 			p.done(Lease{}, err)
 		} else if len(a.Result) == 0 {
 			p.done(Lease{}, ErrPollAgain)
-		} else if r := decode(a.Result); r.Status != sched.OK {
-			p.done(Lease{}, ErrInvalid)
+		} else if r := decode(a.Result); r.Token == 0 {
+			p.done(Lease{}, ErrInvalid) // Also if another command has succeeded under this number.
 		} else {
 			p.done(s.lease(r), nil)
 		}
