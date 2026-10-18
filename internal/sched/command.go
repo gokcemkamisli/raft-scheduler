@@ -114,7 +114,7 @@ func decodeCommand(b []byte) (command, error) {
 	case completeTask:
 		c.token, c.success, c.result = d.uint(), d.bool(), d.bytes()
 	case timerFired:
-		c.timer = Timer{Kind: TimerKind(d.byte()), ID: d.uint(), Task: d.int(maxInt), Version: d.uint()}
+		c.timer = Timer{Kind: TimerKind(d.byte()), ID: d.uint(), Task: d.int(), Version: d.uint()}
 	default:
 		return command{}, errMalformed
 	}
@@ -135,9 +135,9 @@ func (t TaskSpec) encodeSpec(e *encoder) {
 func decodeTaskSpec(d *decoder) TaskSpec {
 	t := TaskSpec{Type: d.string(), Payload: d.bytes()}
 	for range d.length() {
-		t.Dependencies = append(t.Dependencies, d.int(maxInt))
+		t.Dependencies = append(t.Dependencies, d.int())
 	}
-	t.MaxAttempts, t.MaxResultBytes = d.int(maxInt), d.int(maxInt)
+	t.MaxAttempts, t.MaxResultBytes = d.int(), d.int()
 	return t
 }
 
@@ -181,6 +181,6 @@ func (r Result) encode() []byte {
 // DecodeResult reads what Apply has returned.
 func DecodeResult(b []byte) (Result, error) {
 	d := decoder{rest: b}
-	r := Result{Status: Status(d.byte()), Workflow: d.uint(), Task: d.int(maxInt), Token: d.uint()}
+	r := Result{Status: Status(d.byte()), Workflow: d.uint(), Task: d.int(), Token: d.uint()}
 	return r, d.end()
 }

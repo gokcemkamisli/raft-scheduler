@@ -3,10 +3,9 @@ package sched
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"time"
 )
-
-const maxInt = 1<<63 - 1
 
 var errMalformed = errors.New("malformed encoding")
 
@@ -43,19 +42,23 @@ func (d *decoder) uint() uint64 {
 	return v
 }
 
-// int reads a value from 0 to max.
-func (d *decoder) int(max int) int {
-	v := d.uint()
-	if v > uint64(max) {
+// atMost returns v, or 0 with an error if it is larger than max.
+func (d *decoder) atMost(v, max uint64) int {
+	if v > max {
 		d.rest, d.err = nil, errMalformed
 		return 0
 	}
 	return int(v)
 }
 
+func (d *decoder) int() int { return d.atMost(d.uint(), math.MaxInt64) }
+
 // length reads the number of values that follow. Each takes a byte at least, so a small
 // input cannot ask for much memory.
-func (d *decoder) length() int { return d.int(len(d.rest)) }
+func (d *decoder) length() int {
+	v := d.uint()
+	return d.atMost(v, uint64(len(d.rest))) // of the rest after v
+}
 
 func (d *decoder) byte() byte {
 	if len(d.rest) == 0 {
@@ -78,7 +81,7 @@ func (d *decoder) bool() bool {
 	return false
 }
 
-func (d *decoder) duration() time.Duration { return time.Duration(d.int(maxInt)) }
+func (d *decoder) duration() time.Duration { return time.Duration(d.int()) }
 
 func (d *decoder) bytes() []byte {
 	n := d.length()

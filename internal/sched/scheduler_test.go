@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -353,11 +354,27 @@ func TestEveryWaitArmsATimer(t *testing.T) {
 	want(Timer{Kind: RetentionOver, ID: id})
 }
 
-func FuzzApply(f *testing.F) {
-	for _, command := range [][]byte{
+// everyKind returns a command of each kind. They fit a workflow that is submitted at index 2
+// and claimed at index 3.
+func everyKind() [][]byte {
+	return [][]byte{
 		SubmitWorkflow([]TaskSpec{spec("a"), spec("b", 0)}), claim(), CompleteTask(3, true, []byte("x")), CompleteTask(3, false, nil),
 		RenewLease(3), CancelWorkflow(2), TimerFired(Timer{Kind: LeaseExpired, ID: 3}), TimerFired(Timer{Kind: BackoffOver, ID: 2, Version: 1}),
-	} {
+	}
+}
+
+func TestIncompleteCommandsAreRefused(t *testing.T) {
+	for _, command := range everyKind() {
+		l := newLog(t, small())
+		for n := range command {
+			l.want(command[:n], Invalid)
+		}
+		l.want(append(slices.Clone(command), 0), Invalid)
+	}
+}
+
+func FuzzApply(f *testing.F) {
+	for _, command := range everyKind() {
 		f.Add(command)
 	}
 	f.Fuzz(func(t *testing.T, command []byte) {

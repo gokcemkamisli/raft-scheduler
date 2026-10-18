@@ -67,7 +67,7 @@ func (s *Settings) encode(e *encoder) {
 
 func decodeSettings(d *decoder) Settings {
 	return Settings{
-		TotalBytes: d.int(maxInt), PayloadBytes: d.int(maxInt), ResultBytes: d.int(maxInt), Tasks: d.int(maxInt), Dependencies: d.int(maxInt),
+		TotalBytes: d.int(), PayloadBytes: d.int(), ResultBytes: d.int(), Tasks: d.int(), Dependencies: d.int(),
 		LeaseDuration: d.duration(), AttemptDuration: d.duration(),
 		Backoff: d.duration(), MaxBackoff: d.duration(), Retention: d.duration(),
 	}
@@ -94,7 +94,7 @@ func decodeWorkflow(d *decoder) *workflow {
 	for range d.length() {
 		w.tasks = append(w.tasks, task{
 			TaskSpec: decodeTaskSpec(d),
-			state:    TaskState(d.byte()), attempts: d.int(maxInt), readySince: d.uint(),
+			state:    TaskState(d.byte()), attempts: d.int(), readySince: d.uint(),
 			token: d.uint(), renewals: d.uint(), result: d.bytes(),
 		})
 	}
