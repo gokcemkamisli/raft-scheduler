@@ -62,10 +62,12 @@ func TestSuccessorIsAVoterThatAnswersAndHasTheLongestLog(t *testing.T) {
 	if err := r.TransferLeadership(); err != nil || r.successor.id != 2 {
 		t.Errorf("successor = %d (%v), want 2, which has more than 3", r.successor.id, err)
 	}
+	r.successor = successor{}
 	r.followers[2].lastHeard = r.now - electionTimeout
 	if err := r.TransferLeadership(); err != nil || r.successor.id != 3 {
 		t.Errorf("successor = %d (%v), want 3, as 2 is silent", r.successor.id, err)
 	}
+	r.successor = successor{}
 	r.followers[3].lastHeard = r.now - electionTimeout
 	if err := r.TransferLeadership(); !errors.Is(err, ErrNoSuccessor) {
 		t.Errorf("error = %v with a learner only, want ErrNoSuccessor", err)
@@ -109,6 +111,20 @@ func TestLeaderGoesOnIfTheTransferFails(t *testing.T) {
 	}
 	r.Tick(r.now + 1)
 	propose(t, r, "after")
+}
+
+func TestRepeatedTransferDoesNotExtendTheWait(t *testing.T) {
+	r := leaderOfTerm1(t)
+	start := r.now
+	for ; r.now < start+electionTimeout; r.now += electionTimeout / 4 {
+		if err := r.TransferLeadership(); err != nil {
+			t.Fatal(err)
+		}
+		drain(r)
+		r.Step(r.now, success(2, 0))
+	}
+	r.Tick(r.now)
+	propose(t, r, "a")
 }
 
 func TestOnlyAVoterFollowsTimeoutNow(t *testing.T) {

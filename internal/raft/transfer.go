@@ -24,6 +24,9 @@ func (r *Raft) TransferLeadership() error {
 	if r.role != Leader {
 		return ErrNotLeader
 	}
+	if r.successor.id != 0 {
+		return nil // Repeated calls must not put off the moment at which it goes on.
+	}
 	var best MemberID
 	for _, m := range r.log.configuration().Members {
 		if m.ID == r.ID || m.Learner || !r.heardRecently(m.ID) {
