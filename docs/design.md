@@ -161,6 +161,7 @@ synced sector into zeros.
 | `internal/timer` | Measures the waits of a state machine on the leader's clock | yes | |
 | `internal/store` | Log segments and the snapshot file, over an `FS` | no | `internal/raft` |
 | `internal/replica` | Executes effects in the one legal order; shared by production and simulation | no | `internal/raft` `internal/store` |
+| `internal/service` | Serves clients and workers: commands, waiting claims, timers; shared by production and simulation | no | `internal/raft` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
 | `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
 | `internal/server` | gRPC, metrics, process lifecycle | no | `internal/raft` `internal/store` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |

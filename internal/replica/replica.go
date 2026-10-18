@@ -217,6 +217,9 @@ func (r *Replica) apply(e raft.Entry) {
 	}
 }
 
+// Leading reports whether this member is the leader, as far as it knows.
+func (r *Replica) Leading() bool { return r.raft.Status().Role == raft.Leader }
+
 // failDeposed answers the reads and proposals of a term that this member no longer
 // leads.
 func (r *Replica) failDeposed() {
