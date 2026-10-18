@@ -251,8 +251,8 @@ func TestHeartbeatCarriesEntriesIfTheLogHasThemAfterAll(t *testing.T) {
 		Snapshot: snapshot(8, 0, "abcdef"), Entries: []Entry{command(5, 0, ""), command(6, 0, ""), command(7, 0, ""), command(8, 0, "")},
 	}, 0)
 	elect(t, r)
-	for _, conflict := range []uint64{2, 7} {
-		r.Step(r.now, Message{From: 3, To: 1, Term: 1, Body: AppendEntriesReply{PrevLogIndex: 8, ConflictIndex: conflict}})
+	for _, reply := range []AppendEntriesReply{{PrevLogIndex: 8, ConflictIndex: 2}, {Success: true, PrevLogIndex: 6, MatchIndex: 6}} {
+		r.Step(r.now, Message{From: 3, To: 1, Term: 1, Body: reply})
 		drain(r)
 	}
 	r.Tick(r.heartbeatDeadline)

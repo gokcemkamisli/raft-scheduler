@@ -234,8 +234,10 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
 	if last := r.log.lastOfTerm(b.ConflictTerm); b.ConflictTerm > 0 && last > 0 {
 		next = last + 1
 	}
-	// The conflict lies at or before PrevLogIndex, so nextIndex moves back.
-	f.nextIndex = max(f.matchIndex+1, min(next, b.PrevLogIndex))
+	// The follower refuses everything that was sent behind the conflict too, and those
+	// answers know less about it. So nextIndex never moves forward here, or the leader
+	// would send the same entries again and again.
+	f.nextIndex = max(f.matchIndex+1, min(f.nextIndex, next, b.PrevLogIndex))
 }
 
 func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {

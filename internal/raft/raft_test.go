@@ -435,6 +435,27 @@ func TestQuorumIgnoresLearners(t *testing.T) {
 	}
 }
 
+// The follower refuses all three entries that the leader sends at once. Its first answer
+// tells where to go on. The others know less and must not undo that.
+func TestRejectionsThatArriveTogetherMoveTheLeaderBack(t *testing.T) {
+	leader := newMember(1, 2, HardState{CurrentTerm: 2}, command(2, 2, "a"), command(3, 2, "b"), command(4, 2, "c"), command(5, 2, "d"))
+	leader.MaxAppendBytes = 0 // One entry per message.
+	follower := newMember(2, 2, HardState{CurrentTerm: 1}, command(2, 1, "x"), command(3, 1, "y"))
+	leader.Tick(longSilence)
+	for range 20 {
+		for _, r := range []*Raft{leader, follower} {
+			to := map[*Raft]*Raft{leader: follower, follower: leader}[r]
+			sent, _ := drain(r)
+			for _, m := range sent {
+				to.Step(longSilence, m)
+			}
+		}
+	}
+	if leader.role != Leader || leader.commitIndex != 6 {
+		t.Errorf("the %v has committed %d of 6 entries, the follower ends with %v", leader.role, leader.commitIndex, follower.log.last())
+	}
+}
+
 func TestOrdinaryElectionRespectsTheLeader(t *testing.T) {
 	r := newMember(1, 3, HardState{})
 	r.Tick(longSilence)
