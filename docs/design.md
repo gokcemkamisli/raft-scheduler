@@ -729,17 +729,20 @@ task:      Blocked -> Ready -> Leased -> Succeeded
 | Command | Effect |
 |---------|--------|
 | `OpenSession(kind)`, `CloseSession` | Creates or ends a session of a client or worker. |
-| `SubmitWorkflow` | Creates a workflow. Rejects cycles, unknown dependencies and anything over the limits. |
+| `SubmitWorkflow` | Creates a workflow. Rejects anything over the limits. A task can depend only on tasks before it in the list, so a cycle cannot be written down. |
 | `CancelWorkflow` | Ends a running workflow, revokes its leases. |
 | `ClaimTask(types)` | Leases the oldest ready task of one of the types. Token = index of this entry. |
-| `RenewLease(task, token)` | If the lease is active, increments its `renewal`. |
-| `CompleteTask(task, token, outcome)` | If the lease is active, records success or failure. Otherwise `StaleLease`. |
+| `RenewLease(token)` | If the lease is active, increments its `renewal`. |
+| `CompleteTask(token, outcome)` | If the lease is active, records success or failure. Otherwise `StaleLease`. |
 | `TimerFired(key)` | Section 7.2. Proposed by the leader only. |
 
 A failure, an expired lease and an attempt timeout each use up one attempt. While
 attempts remain, the task waits in `Backoff` for `base * 2^(n-1)`, capped, and
 becomes ready again. After the last attempt the task fails, the workflow fails,
 and its unfinished tasks are cancelled.
+
+A token alone names a lease, because no other lease ever has the same one. A command that
+also named the task could name the wrong one.
 
 A claim returns the payload and the results of the direct dependencies, so a task
 can receive a reference to data that an earlier task produced.
@@ -815,6 +818,9 @@ task has a lease timer and an attempt timer, a waiting task a backoff timer, a
 cancelled task none. Leaving a state therefore disarms all its timers at once. If
 lease and attempt timeout are both proposed, the second one finds nothing, and one
 attempt is not counted twice.
+
+The leader proposes a timer again every second while it stays armed, because a proposal is
+refused during a leadership transfer that may fail. A second copy finds nothing armed.
 
 Whichever comes first in the log wins. One rule covers all five timers.
 
@@ -920,8 +926,8 @@ copy creates the workflow.
 client repeats the same `seq`, or treats the outcome as unknown.
 
 **Stored results are small.** A claim stores workflow, task and token, not the
-payload and dependency results, which would add up to 528 KiB each. `Apply` attaches
-them to the answer from the state. They do not change while the workflow exists, so
+payload and dependency results, which would add up to 528 KiB each. The server adds
+them to the answer from the state, in the same turn. They do not change while the workflow exists, so
 a retry gets the same answer. If the workflow has been removed, the retry gets the
 same lease without its content. That lease has long ended and the worker drops it.
 

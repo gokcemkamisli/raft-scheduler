@@ -25,7 +25,7 @@ const (
 // pureImports lists the standard packages a pure package may import. If names are
 // given, it may use nothing else from that package.
 var pureImports = map[string][]string{
-	"bytes": nil, "cmp": nil, "encoding/binary": nil, "errors": nil, "math": nil, "slices": nil, "strings": nil,
+	"bytes": nil, "cmp": nil, "container/heap": nil, "encoding/binary": nil, "errors": nil, "math": nil, "slices": nil, "strings": nil,
 	"fmt":          {"Errorf", "Sprintf"},
 	"maps":         {"Clone", "Copy", "Equal", "Keys"},
 	"math/rand/v2": {"Rand"},
