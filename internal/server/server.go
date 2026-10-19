@@ -1,0 +1,283 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"google.golang.org/grpc"
+
+	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
+	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
+	"github.com/gokcemkamisli/raft-scheduler/internal/replica"
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
+	"github.com/gokcemkamisli/raft-scheduler/internal/service"
+	"github.com/gokcemkamisli/raft-scheduler/internal/session"
+	"github.com/gokcemkamisli/raft-scheduler/internal/store"
+)
+
+const (
+	waitingInputs  = 1024
+	maxAppendBytes = 1 << 20
+	chunkBytes     = 1 << 20
+	segmentBytes   = 16 << 20
+	compactBytes   = 64 << 20
+	keepEntries    = 10_000
+)
+
+// ErrBelongsToCluster means that a member cannot begin a cluster of its own.
+var ErrBelongsToCluster = errors.New("the member belongs to a cluster")
+
+// Config describes one process. Only a new cluster uses Scheduler and Sessions: they are
+// replicated state from then on.
+type Config struct {
+	Dir       string
+	Address   string // where the other members reach this one
+	Timing    raft.Timing
+	PollTime  time.Duration
+	Scheduler sched.Settings
+	Sessions  session.Settings
+	Log       *slog.Logger
+}
+
+// Server is one process. A new one has only an identity, until it begins a cluster or hears
+// from the leader of one.
+type Server struct {
+	Config
+	identity identity
+	lock     *os.File
+	started  time.Time
+	inputs   chan func() error
+	stopped  chan struct{}
+
+	member *member // nil if it belongs to no cluster; only for the loop
+}
+
+type member struct {
+	*service.Service
+	raft      *raft.Raft
+	replica   *replica.Replica
+	transport *transport
+	stop      context.CancelFunc
+}
+
+// New opens the data directory and locks it against other processes.
+func New(c Config) (*Server, error) {
+	s := &Server{Config: c, started: time.Now(), inputs: make(chan func() error, waitingInputs), stopped: make(chan struct{})}
+	if err := os.MkdirAll(string(s.state()), 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(c.Dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, errors.Join(fmt.Errorf("another process uses %s: %w", c.Dir, err), lock.Close())
+	}
+	s.lock = lock
+	if err := s.open(); err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	return s, nil
+}
+
+func (s *Server) dir() store.Dir   { return store.Dir(s.Dir) }
+func (s *Server) state() store.Dir { return store.Dir(filepath.Join(s.Dir, "state")) }
+
+func (s *Server) now() time.Duration { return time.Since(s.started) }
+
+func (s *Server) open() error {
+	id, err := loadIdentity(s.dir())
+	if err != nil {
+		return err
+	}
+	s.identity = id
+	err = s.start()
+	if errors.Is(err, store.ErrNew) {
+		return nil
+	}
+	return err
+}
+
+// start continues from the state on the disk.
+func (s *Server) start() error {
+	log, recovered, err := store.Open(s.state(), store.Options{SegmentBytes: segmentBytes, ChunkBytes: chunkBytes})
+	if err != nil {
+		return err
+	}
+	if s.identity.Cluster == 0 { // The process stopped in the middle of Bootstrap.
+		if !recovered.Snapshot.Configuration.IsVoter(s.identity.Member) {
+			return fmt.Errorf("%s holds the state of another member", s.Dir)
+		}
+		if err := s.bind(uint64(s.identity.Member)); err != nil {
+			return err
+		}
+	}
+	core := raft.New(raft.Options{
+		ID: s.identity.Member, Timing: s.Timing, MaxAppendBytes: maxAppendBytes, ChunkBytes: chunkBytes,
+		Rand: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())),
+	}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, s.now())
+	scheduler := sched.New(s.Scheduler)
+	sessions := session.New(s.Sessions, scheduler)
+	sessions.Restore(recovered.Snapshot.State)
+	ctx, stop := context.WithCancel(context.Background())
+	m := &member{raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address), stop: stop}
+	m.replica = replica.New(replica.Options{CompactBytes: compactBytes, KeepEntries: keepEntries}, core, log, m.transport, sessions)
+	m.Service = service.New(m.replica, sessions, scheduler, s.PollTime)
+	s.member = m
+	s.Log.Info("member started", "member", s.identity.Member, "cluster", s.identity.Cluster,
+		"term", recovered.HardState.CurrentTerm, "snapshot", recovered.Snapshot.LastIncludedIndex, "torn", recovered.Torn)
+	return nil
+}
+
+func (s *Server) bind(cluster uint64) error {
+	s.identity.Cluster = cluster
+	return s.identity.save(s.dir())
+}
+
+// create stores the state in which a member begins. Only the first one of a cluster has a
+// configuration.
+func (s *Server) create(index uint64, members ...raft.Member) error {
+	empty := session.New(s.Sessions, sched.New(s.Scheduler))
+	return store.Create(s.state(), store.Options{SegmentBytes: segmentBytes, ChunkBytes: chunkBytes}, raft.Snapshot{
+		LastIncludedIndex: index, Configuration: raft.Configuration{Members: members}, State: empty.Snapshot(),
+	})
+}
+
+// bootstrap makes this member the only voter of a new cluster. The state comes before the
+// cluster ID, so that start can finish what a crash has interrupted.
+func (s *Server) bootstrap() error {
+	if s.member != nil || s.identity.Cluster != 0 {
+		return ErrBelongsToCluster
+	}
+	if err := s.create(1, raft.Member{ID: s.identity.Member, Address: s.Address}); err != nil {
+		return err
+	}
+	return s.start()
+}
+
+// Run handles inputs until the context ends or the disk fails.
+func (s *Server) Run(ctx context.Context) error {
+	defer s.lock.Close() //nolint:errcheck // it holds no data
+	defer close(s.stopped)
+	defer func() {
+		if s.member != nil {
+			s.member.stop()
+			s.member.transport.running.Wait()
+		}
+	}()
+	ticker := time.NewTicker(s.Timing.HeartbeatInterval / 5)
+	defer ticker.Stop()
+	for {
+		if err := s.turn(ctx.Done(), ticker.C); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return s.handOver(ticker.C)
+		}
+	}
+}
+
+// handOver shortens the time without a leader. Nothing depends on it.
+func (s *Server) handOver(tick <-chan time.Time) error {
+	if s.member == nil || !s.member.replica.Leading() || s.member.replica.TransferLeadership() != nil {
+		return nil
+	}
+	for deadline := s.now() + s.Timing.ElectionTimeout; s.member.replica.Leading() && s.now() < deadline; {
+		if err := s.turn(nil, tick); err != nil {
+			return err
+		}
+	}
+	s.Log.Info("leadership handed over", "succeeded", !s.member.replica.Leading())
+	return nil
+}
+
+func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
+	select {
+	case input := <-s.inputs:
+		if err := input(); err != nil {
+			return err
+		}
+	case <-tick:
+	case <-done:
+	}
+	for range len(s.inputs) {
+		if err := (<-s.inputs)(); err != nil {
+			return err
+		}
+	}
+	if s.member == nil {
+		return nil
+	}
+	before := s.member.raft.Status()
+	for _, m := range s.member.raft.Configuration().Members {
+		s.member.transport.learn(m.ID, m.Address)
+	}
+	if err := s.member.EndTurn(s.now()); err != nil {
+		return err
+	}
+	if after := s.member.raft.Status(); after.Role != before.Role && (after.Role == raft.Leader || before.Role == raft.Leader) {
+		s.Log.Info("role changed", "role", after.Role, "term", after.CurrentTerm, "commit", after.CommitIndex)
+	}
+	return nil
+}
+
+// Register adds the services of the member to a gRPC server.
+func (s *Server) Register(g *grpc.Server) {
+	raftv1.RegisterRaftServiceServer(g, receiver{receive: s.receive})
+}
+
+func (s *Server) receive(r *raftv1.SendRequest) error {
+	m, err := decodeMessage(r)
+	if err != nil {
+		return err
+	}
+	select {
+	case s.inputs <- func() error { return s.step(r.GetCluster(), r.GetFromAddress(), m) }:
+		return nil
+	case <-s.stopped:
+		return context.Canceled
+	}
+}
+
+func (s *Server) step(cluster uint64, address string, m raft.Message) error {
+	if m.To != s.identity.Member || cluster == 0 {
+		return nil
+	}
+	if s.identity.Cluster == 0 && comesFromALeader(m) {
+		if err := s.bind(cluster); err != nil {
+			return err
+		}
+	}
+	if cluster != s.identity.Cluster {
+		s.Log.Warn("message of another cluster", "from", m.From, "address", address, "cluster", cluster)
+		return nil
+	}
+	if s.member == nil {
+		if err := s.create(0); err != nil {
+			return err
+		}
+		if err := s.start(); err != nil {
+			return err
+		}
+	}
+	s.member.transport.learn(m.From, address)
+	s.member.replica.Receive(s.now(), m)
+	return nil
+}
+
+func comesFromALeader(m raft.Message) bool {
+	switch m.Body.(type) {
+	case raft.AppendEntries, raft.InstallSnapshot:
+		return true
+	case raft.PreVote, raft.PreVoteReply, raft.RequestVote, raft.RequestVoteReply, raft.AppendEntriesReply,
+		raft.InstallSnapshotReply, raft.StaleTerm, raft.TimeoutNow:
+	}
+	return false
+}
