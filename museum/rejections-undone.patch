@@ -2,8 +2,8 @@ A follower refuses one entry and all that were sent behind it. The leader takes 
 of these answers for the newest knowledge, goes forward again and repeats the same entries
 for as long as it leads. Safety holds, but the follower never catches up.
 
-Profile: figure8
-Runs: 300
+Profile: steady
+Runs: 150
 Caught by: the cluster recovers when faults stop
 
 diff --git a/internal/raft/replication.go b/internal/raft/replication.go

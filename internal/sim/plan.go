@@ -113,26 +113,11 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 			p.Faults = append(p.Faults, randomCrash(r, p), randomCut(r, p))
 		}
 	},
-	// Each round builds Figure 8. The first leader reaches one follower at most, so
-	// its entries stay on a minority. The second one is cut off with nothing but its
-	// own no-op. The next leader with the old entries spreads them and crashes once a
-	// majority has them; the second can then win and overwrite them. Messages with one
-	// entry keep the no-op of a term behind the old entries.
-	"figure8": func(r *rand.Rand, p *Plan) {
-		p.Members, p.MaxAppendBytes, p.FaultsEnd, p.End = 5, 0, 40*time.Second, 55*time.Second
-		p.MaxDelay = between(r, 2*time.Millisecond, 15*time.Millisecond)
-		for range 8 {
-			for _, peers := range []int{4, 5} {
-				p.Faults = append(p.Faults, Fault{
-					Kind: Cut, When: LeaderElected, For: between(r, 1500*time.Millisecond, 3*time.Second),
-					Peers: r.Perm(5)[:peers], Inbound: true, Outbound: true,
-				})
-			}
-			crash := randomCrash(r, p)
-			crash.At, crash.For, crash.When, crash.Skip = 0, 5*time.Second, OldTermOnMajority, 0
-			// A member that sleeps through elections finds several candidates at once.
-			p.Faults = append(p.Faults, crash, randomStall(r, p))
-		}
+	"figure8": buildFigure8,
+	// Messages arrive together, so a leader gets several rejections in one turn.
+	"steady": func(r *rand.Rand, p *Plan) {
+		buildFigure8(r, p)
+		p.Steady, p.Late = true, 0
 	},
 	// Members are replaced one by one. A leader that has just proposed a change is often cut
 	// off or crashes, so the next one may never have heard of it and propose another.
@@ -183,6 +168,27 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 			})
 		}
 	},
+}
+
+// buildFigure8 builds Figure 8 of the paper in each round. The first leader's entries stay on
+// a minority, and the second one has nothing but its no-op. The next one spreads the old
+// entries and crashes once a majority has them, so the second can overwrite them. Messages
+// with one entry keep the no-op of a term behind the old entries.
+func buildFigure8(r *rand.Rand, p *Plan) {
+	p.Members, p.MaxAppendBytes, p.FaultsEnd, p.End = 5, 0, 40*time.Second, 55*time.Second
+	p.MaxDelay = between(r, 2*time.Millisecond, 15*time.Millisecond)
+	for range 8 {
+		for _, peers := range []int{4, 5} {
+			p.Faults = append(p.Faults, Fault{
+				Kind: Cut, When: LeaderElected, For: between(r, 1500*time.Millisecond, 3*time.Second),
+				Peers: r.Perm(5)[:peers], Inbound: true, Outbound: true,
+			})
+		}
+		crash := randomCrash(r, p)
+		crash.At, crash.For, crash.When, crash.Skip = 0, 5*time.Second, OldTermOnMajority, 0
+		// A member that sleeps through elections finds several candidates at once.
+		p.Faults = append(p.Faults, crash, randomStall(r, p))
+	}
 }
 
 // nodes returns the number of members that ever belong to the cluster.

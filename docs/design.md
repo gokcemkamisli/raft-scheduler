@@ -990,8 +990,8 @@ rest of the run mostly unchanged, which shrinking needs.
 Requests of clients travel like messages: they are delayed, lost, duplicated and late.
 Without that, a copy of a command never arrives after a later one.
 
-In a third of the runs every message takes the same time, as on a good connection. Then
-messages that are sent together arrive together and are handled in one turn. With only
+In the `steady` profile, and in a third of the other runs, every message takes the same time,
+as on a good connection. Then messages that are sent together arrive together and are handled in one turn. With only
 random delays the simulator missed a leader that repeated the same entries for ever,
 because the answers of one turn undid each other.
 
