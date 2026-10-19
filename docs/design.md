@@ -163,7 +163,8 @@ synced sector into zeros.
 | `internal/replica` | Executes effects in the one legal order; shared by production and simulation | no | `internal/raft` `internal/store` |
 | `internal/service` | Serves clients and workers: commands, waiting claims, timers; shared by production and simulation | no | `internal/raft` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
 | `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
-| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
+| `internal/pb/raft/v1` | Generated from `proto/` | no | |
+| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/pb/raft/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |
 | `internal/arch` | Tests that check this table | no | |
 | `client`, `worker` | Public Go libraries | no | |
@@ -268,8 +269,11 @@ reordering need no extra concept. Every message carries `clusterID`, `from`,
 `to` and `term`. A member drops a message whose `to` is not its own ID, which
 matters when a new member takes over an old address. It also drops a message with
 another `clusterID`. A member that has not joined a cluster has no `clusterID`. It
-accepts only `AppendEntries` and `InstallSnapshot`, from any cluster, and is bound
-to one when it installs its first snapshot.
+accepts only `AppendEntries` and `InstallSnapshot`, from any cluster, and is bound for
+good to the one that the first of them comes from. The core knows nothing of this: the
+server checks the ID before it passes a message on, and keeps both IDs in a file of its own.
+A message also carries the address of its sender, because a member without a configuration
+could not answer otherwise.
 
 | Message | Main fields |
 |---------|-------------|
@@ -470,7 +474,7 @@ are two ways out:
   to a cluster.
 - `schedctl member add <address>` asks a running cluster to add the process as a
   learner. Its log is empty, so nothing at index 1 can match, and the leader
-  sends a snapshot. The snapshot carries the cluster ID and the configuration.
+  sends a snapshot. The snapshot carries the configuration, and each message the cluster ID.
 
 Every cluster of any size grows from one voter through the ordinary
 membership path. Replacing a lost disk uses the same path.
@@ -612,7 +616,7 @@ marked clean, and the call would succeed without writing.
 The snapshot file is a sequence of batches in the sector format. The first ones
 hold the encoded state in chunks. The last one is the **trailer**:
 
-- member: `clusterID`, `memberID`, `logStart`
+- `logStart`
 - Raft: `lastIncludedIndex`, `lastIncludedTerm`, the configuration at that index
 
 The state contains sessions with their stored results, workflows, tasks, leases
@@ -1215,7 +1219,7 @@ with every number.
 
 | Risk | Plan |
 |------|------|
-| Encoding about 70 MiB in one turn may stall the loop too long | Measure in milestone 2 with synthetic state of that size. Lower the budget or encode incrementally. |
+| Encoding the whole state in one turn may stall the loop | Measured in milestone 4: 62 MiB of workflows take 11 to 30 ms, far less than an election timeout. |
 | 4 KiB per batch wastes space with small batches | Measure write amplification in milestone 7. |
 | The model may be too large for TLC with useful bounds | Start with 1 task, 2 workers, 3 tokens. Document the size that finishes. |
 | Conformance checking may be slow | Check a sample of traces per campaign. |

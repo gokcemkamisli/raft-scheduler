@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package raft.v1;
+
+option go_package = "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1;raftv1";
+
+// The messages of docs/design.md, section 4.2.
+service RaftService {
+  // One stream per direction and pair of members. The response never comes.
+  rpc Send(stream SendRequest) returns (SendResponse);
+}
+
+message SendRequest {
+  uint64 cluster = 1;
+  uint64 from = 2;
+  // A member that has no configuration yet must know where to answer.
+  string from_address = 3;
+  uint64 to = 4;
+  uint64 term = 5;
+  oneof body {
+    PreVote pre_vote = 6;
+    PreVoteReply pre_vote_reply = 7;
+    RequestVote request_vote = 8;
+    RequestVoteReply request_vote_reply = 9;
+    AppendEntries append_entries = 10;
+    AppendEntriesReply append_entries_reply = 11;
+    InstallSnapshot install_snapshot = 12;
+    InstallSnapshotReply install_snapshot_reply = 13;
+    StaleTerm stale_term = 14;
+    TimeoutNow timeout_now = 15;
+  }
+}
+
+message SendResponse {}
+
+message PreVote {
+  uint64 last_log_index = 1;
+  uint64 last_log_term = 2;
+}
+
+message PreVoteReply {
+  bool vote_granted = 1;
+}
+
+message RequestVote {
+  uint64 last_log_index = 1;
+  uint64 last_log_term = 2;
+  bool leadership_transfer = 3;
+}
+
+message RequestVoteReply {
+  bool vote_granted = 1;
+}
+
+message Entry {
+  uint64 index = 1;
+  uint64 term = 2;
+  uint32 kind = 3;
+  bytes data = 4;
+}
+
+message AppendEntries {
+  uint64 prev_log_index = 1;
+  uint64 prev_log_term = 2;
+  repeated Entry entries = 3;
+  uint64 leader_commit = 4;
+  uint64 round = 5;
+}
+
+message AppendEntriesReply {
+  bool success = 1;
+  uint64 match_index = 2;
+  uint64 prev_log_index = 3;
+  uint64 conflict_term = 4;
+  uint64 conflict_index = 5;
+  uint64 round = 6;
+}
+
+message InstallSnapshot {
+  uint64 last_included_index = 1;
+  uint64 last_included_term = 2;
+  bytes configuration = 3;
+  uint64 offset = 4;
+  bytes data = 5;
+  bool done = 6;
+  uint64 round = 7;
+}
+
+message InstallSnapshotReply {
+  uint64 last_included_index = 1;
+  uint64 offset = 2;
+  uint64 next_offset = 3;
+  uint64 round = 4;
+}
+
+message StaleTerm {}
+
+message TimeoutNow {}

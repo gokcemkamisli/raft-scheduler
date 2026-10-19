@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help fmt lint test sim model
+.PHONY: help fmt lint proto test sim model
 
 help: ## Show the targets
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "%-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -10,6 +10,9 @@ fmt: ## Format the code
 lint: ## Check formatting, errors, switches and package rules
 	@golangci-lint run || { cat .golangci-help.txt; exit 1; }
 	go test ./internal/arch
+
+proto: ## Generate the gRPC code
+	buf format -w && buf lint && buf generate
 
 test: ## Run all tests with the race detector
 	go test -race ./...
