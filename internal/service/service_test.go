@@ -210,6 +210,23 @@ func TestInvalidRequestsAreRefused(t *testing.T) {
 	}
 }
 
+func TestLargeCommandIsNotProposed(t *testing.T) {
+	m := newMember(t, 1)
+	id := m.open(session.Client)
+	for size, want := range map[int]error{maxCommandBytes: nil, maxCommandBytes + 1: ErrInvalid} {
+		before := m.applied
+		m.Do(id, uint64(size), make([]byte, size), func(_ sched.Result, err error) {
+			if !errors.Is(err, want) {
+				t.Errorf("error of a command of %d bytes = %v, want %v", size, err, want)
+			}
+		})
+		m.turn(0)
+		if got := m.applied - before; got == 1 != (want == nil) {
+			t.Errorf("a command of %d bytes made %d requests", size, got)
+		}
+	}
+}
+
 func TestExpiredLeaseGoesToAnotherWorker(t *testing.T) {
 	m := newMember(t, 1)
 	client, first, second := m.open(session.Client), m.open(session.Worker), m.open(session.Worker)

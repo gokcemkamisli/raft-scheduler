@@ -34,6 +34,9 @@ var (
 	ErrInvalid = errors.New("invalid request")
 )
 
+// maxCommandBytes bounds an entry of the log.
+const maxCommandBytes = 1 << 20
+
 // Lease is a task that a worker has claimed.
 type Lease struct {
 	Workflow uint64
@@ -90,6 +93,10 @@ func (s *Service) CloseSession(id uint64, done func(error)) {
 
 // Do runs a command of a session, other than a claim.
 func (s *Service) Do(id, seq uint64, command []byte, done func(sched.Result, error)) {
+	if len(command) > maxCommandBytes {
+		done(sched.Result{}, ErrInvalid)
+		return
+	}
 	s.request(session.Command(id, seq, command), func(a session.Answer, err error) {
 		if err != nil {
 			done(sched.Result{}, err)
