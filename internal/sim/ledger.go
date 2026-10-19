@@ -25,12 +25,13 @@ type ledger struct {
 type account struct {
 	owner         session.Owner
 	seq, activity uint64
-	result        sched.Result // its Status is 0 while the command seq has found nothing
+	active        time.Duration // when it was opened or ran its last command
+	result        sched.Result  // its Status is 0 while the command seq has found nothing
 }
 
 type plannedWorkflow struct {
 	submitted uint64
-	at        time.Duration
+	at, ended time.Duration
 	state     sched.WorkflowState
 	tasks     []*plannedTask
 }
@@ -44,9 +45,12 @@ type plannedTask struct {
 	token     uint64 // of the last lease
 	renewals  uint64
 	leased    bool
-	waiting   bool   // for the end of its backoff
-	waited    uint64 // when that ended last
-	succeeded uint64 // when it did, or 0
+	claimed   time.Duration
+	renewed   time.Duration // or claimed
+	waiting   bool          // for the end of its backoff
+	since     time.Duration // when that began
+	waited    uint64        // when that ended last
+	succeeded uint64        // when it did, or 0
 	failed    bool
 	result    []byte
 }
@@ -77,7 +81,7 @@ func (l *ledger) apply(index uint64, request []byte) (session.Status, uint64, sc
 			l.w.cover(TooManySessions)
 			return session.Full, 0, sched.Result{}
 		}
-		l.sessions[index] = &account{owner: owner, activity: index}
+		l.sessions[index] = &account{owner: owner, activity: index, active: l.w.now}
 		return session.Done, index, sched.Result{}
 	case session.KindUnnumbered:
 		return session.Done, 0, l.record(index, q.Rest)
@@ -90,6 +94,7 @@ func (l *ledger) apply(index uint64, request []byte) (session.Status, uint64, sc
 	case q.Kind == session.KindClose, q.Kind == session.KindExpire && q.Seq == a.activity:
 		if q.Kind == session.KindExpire {
 			l.w.cover(SessionTimedOut)
+			l.waited(a.active, l.limits.Timeout)
 		}
 		delete(l.sessions, q.Session)
 		return session.Done, q.Session, sched.Result{}
@@ -108,7 +113,7 @@ func (l *ledger) apply(index uint64, request []byte) (session.Status, uint64, sc
 		}
 		return session.Done, q.Session, a.result
 	}
-	a.seq, a.activity, a.result = q.Seq, index, l.record(index, q.Rest)
+	a.seq, a.activity, a.active, a.result = q.Seq, index, l.w.now, l.record(index, q.Rest)
 	return session.Done, q.Session, a.result
 }
 
@@ -135,7 +140,7 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 		case w.state != sched.WorkflowRunning:
 			return sched.Result{Status: sched.NotRunning}
 		}
-		w.end(sched.WorkflowCancelled)
+		l.end(w, sched.WorkflowCancelled)
 		return sched.Result{Status: sched.OK, Workflow: c.Workflow}
 	case sched.Claim:
 		t := l.oldestReady(c.Types)
@@ -147,6 +152,7 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 			l.w.cover(TaskRetried)
 		}
 		t.leased, t.token, t.renewals = true, index, 0
+		t.claimed, t.renewed = l.w.now, l.w.now
 		t.attempts++
 		return sched.Result{Status: sched.OK, Workflow: t.workflow.submitted, Task: t.position, Token: index}
 	case sched.Renew:
@@ -156,6 +162,7 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 			return stale
 		}
 		t.renewals++
+		t.renewed = l.w.now
 		return sched.Result{Status: sched.OK}
 	case sched.Complete:
 		t := l.leased(c.Token)
@@ -166,7 +173,7 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 		if c.Success && len(c.Result) <= t.MaxResultBytes {
 			t.leased, t.succeeded, t.result = false, index, c.Result
 			if !slices.ContainsFunc(t.workflow.tasks, func(t *plannedTask) bool { return t.succeeded == 0 }) {
-				t.workflow.end(sched.WorkflowSucceeded)
+				l.end(t.workflow, sched.WorkflowSucceeded)
 			}
 			return sched.Result{Status: sched.OK}
 		}
@@ -174,7 +181,7 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 		if c.Success {
 			t.attempts, message = t.MaxAttempts, []byte("the result is larger than the task allows")
 		}
-		t.attemptFailed(message)
+		l.attemptFailed(t, message)
 		return sched.Result{Status: sched.OK}
 	case sched.Fire:
 		return l.fire(index, c.Timer)
@@ -217,8 +224,8 @@ func (w *plannedWorkflow) bytes() int {
 	return sum
 }
 
-func (w *plannedWorkflow) end(state sched.WorkflowState) {
-	w.state = state
+func (l *ledger) end(w *plannedWorkflow, state sched.WorkflowState) {
+	w.state, w.ended = state, l.w.now
 	for _, t := range w.tasks {
 		t.leased, t.waiting = false, false
 	}
@@ -273,14 +280,14 @@ func (l *ledger) lastLeasedAs(token uint64) *plannedTask {
 	return nil
 }
 
-func (t *plannedTask) attemptFailed(message []byte) {
+func (l *ledger) attemptFailed(t *plannedTask, message []byte) {
 	t.leased, t.result = false, message[:min(len(message), t.MaxResultBytes)]
 	if t.attempts < t.MaxAttempts {
-		t.waiting = true
+		t.waiting, t.since = true, l.w.now
 		return
 	}
 	t.failed = true
-	t.workflow.end(sched.WorkflowFailed)
+	l.end(t.workflow, sched.WorkflowFailed)
 }
 
 func (l *ledger) fire(index uint64, timer sched.Timer) sched.Result {
@@ -289,7 +296,8 @@ func (l *ledger) fire(index uint64, timer sched.Timer) sched.Result {
 	switch timer.Kind {
 	case sched.LeaseExpired:
 		if t := l.leased(timer.ID); t != nil && t.renewals == timer.Version {
-			t.attemptFailed([]byte("the lease expired"))
+			l.waited(t.renewed, l.settings.LeaseDuration)
+			l.attemptFailed(t, []byte("the lease expired"))
 			l.w.cover(LeaseRanOut)
 			return done
 		} else if t != nil {
@@ -297,23 +305,37 @@ func (l *ledger) fire(index uint64, timer sched.Timer) sched.Result {
 		}
 	case sched.AttemptExpired:
 		if t := l.leased(timer.ID); t != nil {
-			t.attemptFailed([]byte("the attempt took too long"))
+			l.waited(t.claimed, l.settings.AttemptDuration)
+			l.attemptFailed(t, []byte("the attempt took too long"))
 			l.w.cover(AttemptRanOut)
 			return done
 		}
 	case sched.BackoffOver:
-		if w != nil && w.tasks[timer.Task].waiting && uint64(w.tasks[timer.Task].attempts) == timer.Version {
-			w.tasks[timer.Task].waiting, w.tasks[timer.Task].waited = false, index
+		if w == nil {
+			break
+		}
+		if t := w.tasks[timer.Task]; t.waiting && uint64(t.attempts) == timer.Version {
+			l.waited(t.since, min(l.settings.Backoff<<(t.attempts-1), l.settings.MaxBackoff))
+			t.waiting, t.waited = false, index
 			return done
 		}
 	case sched.RetentionOver:
 		if w != nil && w.state != sched.WorkflowRunning {
+			l.waited(w.ended, l.settings.Retention)
 			delete(l.workflows, timer.ID)
 			l.w.cover(WorkflowRemoved)
 			return done
 		}
 	}
 	return late
+}
+
+// waited checks a wait that ends now. The leader may have measured it with the fastest clock.
+func (l *ledger) waited(since, d time.Duration) {
+	fastest := time.Duration(slices.Max(l.w.plan.ClockRates))
+	if passed := l.w.now - since; passed < d*1000/fastest {
+		l.w.oracle.fail(checkTimer, "a wait of %v ends after %v", d, passed)
+	}
 }
 
 func (l *ledger) coverStaleCompletion(token uint64) {

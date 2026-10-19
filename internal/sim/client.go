@@ -74,7 +74,12 @@ func (c *client) deliver(n *node, q *request) {
 		return
 	}
 	n.inbox = append(n.inbox, func() {
+		answered := false
 		q.send(n, func(err error) {
+			if answered {
+				c.w.oracle.fail(checkAnsweredOnce, "client %d gets another answer to the same copy", c.id)
+			}
+			answered = true
 			if errors.Is(err, replica.ErrUnknown) {
 				c.w.cover(OutcomeUnknown)
 			}

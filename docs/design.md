@@ -1053,7 +1053,8 @@ client operation.
 | A leader steps down once its own removal is committed | after each turn |
 | Encoded state is equal at equal applied index | on apply, sampled |
 | Every request gets the answer of the **ledger**, and leaves the workflows in the same state. The ledger is a second implementation of sessions and scheduler that only has to be right: it keeps no queues, totals or tables, but looks at every workflow each time. It covers fencing, tokens, the order of claims, the budget and running once | on apply |
-| Every answer that a client gets is the result of its command | on answer |
+| Every answer that a client gets is the result of its command, and a member answers each copy of a request once | on answer |
+| No wait ends before its time on the fastest clock of the cluster | on apply |
 | A member's durable snapshot and log still cover every committed entry it has acknowledged | on install and recovery |
 | `commitIndex` and `lastApplied` never decrease within one process lifetime | on change |
 | A member stops only if a disk fault was injected into it | on stop |

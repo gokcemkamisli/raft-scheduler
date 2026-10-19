@@ -36,6 +36,8 @@ const (
 	checkOnce          = "a command runs once, before the later ones of its session"
 	checkFencing       = "only the active lease completes a task"
 	checkResult        = "a command does what the design says"
+	checkTimer         = "no wait ends before its time"
+	checkAnsweredOnce  = "a member answers a request once"
 	checkAcknowledged  = "an acknowledged command has run and has its own result"
 	checkSession       = "a client that follows the protocol gets an answer"
 	checkNoPanic       = "no panic"
