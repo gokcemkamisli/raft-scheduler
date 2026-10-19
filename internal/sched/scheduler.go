@@ -226,7 +226,7 @@ func (s *Scheduler) cancel(id uint64) Result {
 		return Result{Status: NotRunning}
 	}
 	s.end(w, WorkflowCancelled)
-	return Result{Status: OK, Workflow: id}
+	return Result{Status: OK}
 }
 
 // end finishes a workflow and gives up the tasks that have not finished, with the space that
@@ -273,10 +273,9 @@ func (s *Scheduler) oldestReady(types []string) (oldest taskRef, ok bool) {
 	return oldest, ok
 }
 
+// compareReady needs no workflow IDs: one entry makes tasks of only one workflow ready.
 func (s *Scheduler) compareReady(a, b taskRef) int {
-	return cmp.Or(
-		cmp.Compare(s.task(a).ReadySince, s.task(b).ReadySince),
-		cmp.Compare(a.workflow, b.workflow), cmp.Compare(a.position, b.position))
+	return cmp.Or(cmp.Compare(s.task(a).ReadySince, s.task(b).ReadySince), cmp.Compare(a.position, b.position))
 }
 
 // Ready returns how many tasks of a type wait for a worker.

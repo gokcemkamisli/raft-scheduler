@@ -141,7 +141,7 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 			return sched.Result{Status: sched.NotRunning}
 		}
 		l.end(w, sched.WorkflowCancelled)
-		return sched.Result{Status: sched.OK, Workflow: c.Workflow}
+		return sched.Result{Status: sched.OK}
 	case sched.Claim:
 		t := l.oldestReady(c.Types)
 		if t == nil {

@@ -163,7 +163,7 @@ synced sector into zeros.
 | `internal/replica` | Executes effects in the one legal order; shared by production and simulation | no | `internal/raft` `internal/store` |
 | `internal/service` | Serves clients and workers: commands, waiting claims, timers; shared by production and simulation | no | `internal/raft` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
 | `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
-| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/raft` `internal/store` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
+| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |
 | `internal/arch` | Tests that check this table | no | |
 | `client`, `worker` | Public Go libraries | no | |
@@ -194,6 +194,8 @@ All state of a member belongs to one goroutine. Each turn it
 2. executes the accumulated effects in the order below, as one pass,
 3. runs another pass while the core has new effects,
 4. does at most one bounded piece of snapshot saving (section 6.5).
+
+If claims can be proposed after that, the service runs steps 2 to 4 once more.
 
 Effects that arise during a pass, for example from `Persisted`, belong to the next
 pass.
@@ -761,6 +763,8 @@ carries a reference.
 | `maxResultBytes` of one task, chosen at submission | 1 KiB, at most 16 KiB |
 | Tasks in a workflow | 256 |
 | Dependencies of a task | 32 |
+| Attempts of a task | 1,000 |
+| Name of a task type; types in one claim | 100 bytes; 32 |
 | One command | 1 MiB |
 | **All workflows together** | 64 MiB |
 | Sessions: clients, worker slots | 5,000 and 5,000 |
@@ -770,11 +774,12 @@ Limits per item are not enough. 10,000 workflows of 5 MiB each (1 MiB submitted,
 256 results of 16 KiB) would be about 49 GiB. So the state has a byte budget.
 
 **The budget is replicated state.** `Apply` decides with it, so a command line flag
-that differs between two members would make them diverge. All limits that `Apply`
-uses, and the default durations, are fixed at bootstrap and stored in the snapshot.
+that differs between two members would make them diverge. The limits that can be
+configured, and the durations, are fixed at bootstrap and stored in the snapshot. The others
+are constants of the code.
 
 **Space is reserved at submission.** A workflow is charged for its encoded size, a
-fixed overhead per task, and `maxResultBytes` for every task. If that does not fit,
+fixed overhead for itself and per task, and `maxResultBytes` for every task. If that does not fit,
 `SubmitWorkflow` returns `OverCapacity`. A completion therefore always fits and
 finished work never waits for space. When a task ends, its reservation shrinks to
 the real size; when retention removes the workflow, the rest is released. The size
@@ -804,14 +809,14 @@ of what it watches:
 
 | Timer | Key | When it fires |
 |-------|-----|---------------|
-| Lease | task, token, **renewal** | lease expires, attempt used up |
-| Attempt timeout | task, token | the same, however often the lease was renewed |
+| Lease | token, **renewal** | lease expires, attempt used up |
+| Attempt timeout | token | the same, however often the lease was renewed |
 | Backoff | task, attempt | task becomes ready |
 | Session | session, **activity** | session and stored results are removed |
 | Retention | workflow | finished workflow is removed |
 
-The leader measures each duration on its own monotonic clock, from the moment it
-applied the entry that armed the timer, and then proposes `TimerFired(key)`. The
+The leader measures each duration on its own monotonic clock, from the turn after the one
+that applied the entry, and then proposes `TimerFired(key)`. The
 state machine applies it only if **exactly that key** is still armed. A renewal
 changes the key, so an expiry that raced with it does nothing.
 
@@ -1107,7 +1112,7 @@ note what they found in history variables, and the properties speak about those 
 A property that repeated the condition of an action would hold whatever the action does.
 
 **Conformance.** `model/Trace.tla` follows what simulated schedulers did. An accepted command
-must be a step of the model with the same token, and a refused one must not be possible in
+must be a step of the model with the same token, which is a rank among all tokens, and a refused one must not be possible in
 the model at that moment. TLC stops at the first event that fits neither. The model knows
 tasks but no workflows, so the simulator writes only workflows with a single task, for which
 both are the same. This ties the code to the model for the runs that are checked. It is not a

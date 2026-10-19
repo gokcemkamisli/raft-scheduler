@@ -234,7 +234,7 @@ func TestImpossibleHistoriesAreNotLinearizable(t *testing.T) {
 	complete := func(session, seq, token uint64, status sched.Status) Operation {
 		return Operation{Session: session, Seq: seq, Command: sched.Command{Kind: sched.Complete, Token: token, Success: true}, Result: sched.Result{Status: status}}
 	}
-	cancel := Operation{Session: 2, Seq: 2, Command: sched.Command{Kind: sched.Cancel, Workflow: 5}, Result: ok(sched.Result{Workflow: 5})}
+	cancel := Operation{Session: 2, Seq: 2, Command: sched.Command{Kind: sched.Cancel, Workflow: 5}, Result: ok(sched.Result{})}
 	read := func(state sched.WorkflowState, first sched.Task) Operation {
 		return Operation{Workflow: 5, Found: &sched.Workflow{ID: 5, State: state, Tasks: []sched.Task{first, {State: sched.TaskBlocked}}}}
 	}
