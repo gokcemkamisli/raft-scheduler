@@ -38,7 +38,7 @@ type Table[K any] struct {
 func NewTable[K any](s Source[K]) *Table[K] { return &Table[K]{source: s} }
 
 // Due returns the timers whose time has passed. The leader has to propose them. Due must be
-// called after each turn, by followers too.
+// called at the start of each turn, by followers too.
 func (t *Table[K]) Due(now time.Duration, leading bool) (due []K) {
 	begun := t.source.TakeNew() // Followers drop them, or the source would collect them forever.
 	switch {

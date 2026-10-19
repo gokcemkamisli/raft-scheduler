@@ -121,12 +121,14 @@ func (s *Service) Workflow(id uint64, done func(sched.Workflow, bool, error)) {
 	})
 }
 
-// EndTurn ends the turn of the replica and proposes what has become possible or due.
+// EndTurn ends the turn that began at now and proposes what has become possible or due.
 func (s *Service) EndTurn(now time.Duration) error {
+	// First, because now is too early for the timers that this turn arms after a slow sync.
+	s.proposeTimers(now)
 	if err := s.replica.EndTurn(now); err != nil {
 		return err
 	}
-	if s.propose(now) {
+	if s.proposeClaims(now) {
 		// Send the proposals now and not with the next input. What their commit makes possible
 		// is for a later turn.
 		return s.replica.EndTurn(now)
@@ -134,17 +136,19 @@ func (s *Service) EndTurn(now time.Duration) error {
 	return nil
 }
 
-func (s *Service) propose(now time.Duration) (proposed bool) {
+func (s *Service) proposeTimers(now time.Duration) {
 	leading := s.replica.Leading()
 	// A timer that is refused or lost is due again later.
 	for _, t := range s.timers.Due(now, leading) {
 		s.replica.Propose(session.Unnumbered(sched.TimerFired(t)), func([]byte, error) {})
-		proposed = true
 	}
 	for _, t := range s.timeouts.Due(now, leading) {
 		s.replica.Propose(session.Expire(t), func([]byte, error) {})
-		proposed = true
 	}
+}
+
+func (s *Service) proposeClaims(now time.Duration) (proposed bool) {
+	leading := s.replica.Leading()
 	polls := s.polls
 	s.polls = nil
 	for _, p := range polls {

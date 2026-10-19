@@ -235,6 +235,24 @@ func TestExpiredLeaseGoesToAnotherWorker(t *testing.T) {
 	m.turn(0)
 }
 
+func TestTimerIsNotEarlyAfterALongTurn(t *testing.T) {
+	m := newMember(t, 1)
+	client, worker := m.open(session.Client), m.open(session.Worker)
+	workflow := m.do(client, 1, submission(sched.TaskSpec{})).Workflow
+	m.do(worker, 2, sched.RenewLease(m.claim(worker, 1, "a").lease.Token))
+	const syncing = time.Second // The turn of the renewal may have ended as late as this.
+	lease := sched.DefaultSettings().LeaseDuration
+	for _, step := range []struct {
+		later time.Duration
+		want  sched.TaskState
+	}{{syncing, sched.TaskLeased}, {lease - 1, sched.TaskLeased}, {1, sched.TaskFailed}} {
+		m.turn(step.later)
+		if w, _ := m.scheduler.Workflow(workflow); w.Tasks[0].State != step.want {
+			t.Fatalf("after another %v the task is in state %d, want %d", step.later, w.Tasks[0].State, step.want)
+		}
+	}
+}
+
 func TestIdleSessionExpires(t *testing.T) {
 	m := newMember(t, 1)
 	id := m.open(session.Client)
