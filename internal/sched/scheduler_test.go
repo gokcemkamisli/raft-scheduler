@@ -282,7 +282,11 @@ func TestInvalidWorkflowsAreRefused(t *testing.T) {
 		}
 	}
 	l := newLog(t, small())
-	l.want(SubmitWorkflow(change(func(*TaskSpec) {})), OK)
+	l.want(SubmitWorkflow(change(func(t *TaskSpec) {
+		*t = TaskSpec{Type: strings.Repeat("a", maxTypeBytes), Payload: make([]byte, 100), Dependencies: []int{0, 1, 2}, MaxAttempts: maxAttempts, MaxResultBytes: 100}
+	})), OK)
+	l.want(SubmitWorkflow(slices.Repeat([]TaskSpec{spec("a")}, 10)), OK)
+	l.want(ClaimTask(slices.Repeat([]string{"a"}, maxTypes)), OK)
 	l.want(ClaimTask(nil), Invalid)
 	l.want(ClaimTask(make([]string, maxTypes+1)), Invalid)
 }

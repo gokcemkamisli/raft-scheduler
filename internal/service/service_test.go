@@ -227,6 +227,49 @@ func TestLargeCommandIsNotProposed(t *testing.T) {
 	}
 }
 
+func TestLateCommandIsSuperseded(t *testing.T) {
+	m := newMember(t, 1)
+	id := m.open(session.Client)
+	m.do(id, 2, submission(sched.TaskSpec{}))
+	m.Do(id, 1, submission(sched.TaskSpec{}), func(_ sched.Result, err error) {
+		if !errors.Is(err, ErrSuperseded) {
+			t.Errorf("error = %v, want ErrSuperseded", err)
+		}
+	})
+	m.turn(0)
+}
+
+func TestSecondClaimForOneTaskPollsAgain(t *testing.T) {
+	m := newMember(t, 1)
+	m.do(m.open(session.Client), 1, submission(sched.TaskSpec{}))
+	workers := []uint64{m.open(session.Worker), m.open(session.Worker)}
+	var errs []error
+	for _, id := range workers { // Both are proposed, as if by two leaders.
+		m.Service.claim(poll{session: id, seq: 1, types: []string{"a"}, done: func(_ Lease, err error) { errs = append(errs, err) }})
+	}
+	m.turn(0)
+	if len(errs) != 2 || errs[0] != nil || !errors.Is(errs[1], ErrPollAgain) {
+		t.Errorf("errors = %v, want none and ErrPollAgain", errs)
+	}
+}
+
+func TestOldestClaimGetsTheTask(t *testing.T) {
+	m := newMember(t, 1)
+	client := m.open(session.Client)
+	var claims []*answer
+	for range 4 {
+		claims = append(claims, m.claim(m.open(session.Worker), 1, "a"))
+	}
+	for i := range claims {
+		m.do(client, uint64(i+1), submission(sched.TaskSpec{}))
+		for j, a := range claims {
+			if (a.calls == 1) != (j <= i) {
+				t.Errorf("after %d tasks claim %d was answered %d times", i+1, j, a.calls)
+			}
+		}
+	}
+}
+
 func TestExpiredLeaseGoesToAnotherWorker(t *testing.T) {
 	m := newMember(t, 1)
 	client, first, second := m.open(session.Client), m.open(session.Worker), m.open(session.Worker)

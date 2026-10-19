@@ -79,6 +79,41 @@ func TestNewLeaderMeasuresFromTheStart(t *testing.T) {
 	}
 }
 
+func TestFollowerKeepsNoTimers(t *testing.T) {
+	w := &waits{armed: map[string]time.Duration{}}
+	w.arm("a", time.Second)
+	NewTable(w).Due(0, false)
+	if len(w.begun) != 0 {
+		t.Errorf("new timers left in the source: %v", w.begun)
+	}
+}
+
+func TestTimersAreOnTimeAfterOthersAreForgotten(t *testing.T) {
+	w := &waits{armed: map[string]time.Duration{}}
+	table := NewTable(w)
+	const n = 300
+	for i := range n {
+		w.arm(strconv.Itoa(i), time.Duration(1+i*7919%n)) // in a mixed order
+	}
+	table.Due(0, true)
+	for i := range n {
+		if i%3 > 0 {
+			delete(w.armed, strconv.Itoa(i))
+		}
+	}
+	for i := range 2 * n {
+		w.arm("new"+strconv.Itoa(i), time.Hour)
+	}
+	table.Due(0, true)
+	for now := time.Duration(1); now <= n; now++ {
+		for _, key := range table.Due(now, true) {
+			if d := w.armed[key]; d != now {
+				t.Fatalf("timer %q of %d is due after %d", key, d, now)
+			}
+		}
+	}
+}
+
 func TestDisarmedTimersAreForgotten(t *testing.T) {
 	w := &waits{armed: map[string]time.Duration{}}
 	table := NewTable(w)
