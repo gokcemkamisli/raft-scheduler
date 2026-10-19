@@ -31,7 +31,6 @@ var ErrDamaged = errors.New("storage is damaged")
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-// encodeBatch returns the sectors of one batch.
 func encodeBatch(number uint64, payload []byte) []byte {
 	data := binary.LittleEndian.AppendUint32(nil, uint32(len(payload)))
 	data = append(data, payload...)
@@ -58,8 +57,6 @@ const (
 	sectorDamaged
 )
 
-// decodeSector classifies the sector that should be number no of the given batch,
-// and returns how many sectors the batch has.
 func decodeSector(sector []byte, batch uint64, no int) (state sectorState, count int) {
 	if len(sector) < sectorSize || bytes.Equal(sector, make([]byte, sectorSize)) {
 		return sectorMissing, 0
@@ -74,9 +71,8 @@ func decodeSector(sector []byte, batch uint64, no int) (state sectorState, count
 	return sectorValid, count
 }
 
-// decodeBatches returns the payloads of the complete batches in a file whose first
-// batch has the given number, and their total size. What follows them is a torn
-// batch that was never synced. Anything a crash cannot explain is ErrDamaged.
+// decodeBatches drops a torn last batch, which was never synced. Anything a crash cannot
+// explain is ErrDamaged.
 func decodeBatches(file []byte, first uint64) (payloads [][]byte, size int, err error) {
 	for size < len(file) {
 		number := first + uint64(len(payloads))
@@ -93,8 +89,7 @@ func decodeBatches(file []byte, first uint64) (payloads [][]byte, size int, err 
 	return payloads, size, nil
 }
 
-// decodeBatch decodes the batch at the start of rest. It returns count 0 if the
-// batch is torn.
+// decodeBatch returns count 0 if the batch is torn.
 func decodeBatch(rest []byte, number uint64) (payload []byte, count int, err error) {
 	var data []byte
 	for no, sector := range sectors(rest) {
@@ -117,10 +112,9 @@ func decodeBatch(rest []byte, number uint64) (payload []byte, count int, err err
 	return nil, 0, checkTorn(rest, number)
 }
 
-// checkTorn reports ErrDamaged unless rest is what a crash can leave of the batch.
-// The next batch is written only after the sync of this one returned, so rest must
-// hold nothing but empty sectors and sectors of this batch, and not more of them than
-// the batch has: longer rest proves that a later batch was begun.
+// checkTorn accepts only what a crash can leave of the batch. The next one is written after
+// this one was synced, so there must be nothing but its own sectors and empty ones, and no
+// more than it has.
 func checkTorn(rest []byte, number uint64) error {
 	count := 0
 	for no, sector := range sectors(rest) {

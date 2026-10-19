@@ -12,18 +12,14 @@ import (
 // modelAttempts is MaxAttempts in model/Trace.cfg.
 const modelAttempts = 3
 
-// Applied is a command that has reached the scheduler, with its result.
 type Applied struct {
 	Command sched.Command
 	Result  sched.Result
 }
 
-// Behavior runs plans and returns what their schedulers did as the TLA+ module TraceData, for
-// model/Trace.tla.
-//
-// The model knows tasks but no workflows. So it gets only workflows with a single task, for
-// which both are the same, and only those with as many attempts as the model has. Nor does it
-// know results, so none may be too large.
+// Behavior returns what the schedulers did as the module TraceData, for model/Trace.tla. The
+// model knows neither workflows nor results. So it gets only workflows with one task, with as
+// many attempts as the model has and room for every result.
 func Behavior(plans []Plan) ([]byte, error) {
 	var events bytes.Buffer
 	tasks, tokens := 0, 0
@@ -66,11 +62,9 @@ func Behavior(plans []Plan) ([]byte, error) {
 	return fmt.Appendf(nil, "---- MODULE TraceData ----\nEXTENDS Integers\nTraceTasks == 1..%d\nTraceTokens == %d\nEvents == <<\n%s\n>>\n====\n", tasks, tokens, &events), nil
 }
 
-// lease has the names of a task and of its token in the model. The model counts tokens, so the
-// name of a token is its rank.
+// lease has the names in the model, where a token is a rank.
 type lease struct{ task, token int }
 
-// modelCommand returns a command as the model knows it, or "" if it is about something else.
 func modelCommand(a Applied, names map[uint64]int, leases map[uint64]lease) string {
 	c := a.Command
 	held := leases[c.Token]

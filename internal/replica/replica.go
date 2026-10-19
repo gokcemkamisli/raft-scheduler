@@ -1,5 +1,4 @@
-// Package replica executes the effects that Raft asks for. It is the only code that
-// decides in which order a member writes, sends and applies, so production and
+// Package replica decides in which order a member writes, sends and applies. Production and
 // simulation share it.
 package replica
 
@@ -12,36 +11,32 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
-// ErrUnknown means that the member cannot tell whether the command or change will be
-// committed.
+// ErrUnknown means that the proposal may still be committed or not.
 var ErrUnknown = errors.New("outcome unknown")
 
-// Transport sends messages without waiting. It may lose, delay, duplicate and
-// reorder them.
+// Transport may lose, delay, duplicate and reorder messages, but must not wait.
 type Transport interface {
 	Send(raft.Message)
 }
 
-// StateMachine is the replicated service. Apply must depend on nothing but the
-// commands applied before.
+// StateMachine must depend on nothing but the commands applied before.
 type StateMachine interface {
 	Apply(index uint64, command []byte) (result []byte)
-	// Snapshot returns the encoded state. Equal states have equal encodings.
+	// Snapshot must return equal encodings for equal states.
 	Snapshot() []byte
 	Restore(state []byte)
 }
 
-// Options say when the log is compacted. They affect cost, never correctness.
 type Options struct {
-	// CompactBytes is the size of the applied entries after which a snapshot is taken.
+	// CompactBytes of applied entries lead to a new snapshot.
 	CompactBytes int
-	// KeepEntries is the number of entries kept before the end of a snapshot, for
-	// followers that are only a little behind.
+	// KeepEntries stay in the log before the end of a snapshot, for followers that are a
+	// little behind.
 	KeepEntries uint64
 }
 
-// Replica is one member. Its methods must be called from one goroutine: Receive and
-// Propose or Read for every input that is waiting, then EndTurn.
+// Replica must be used from one goroutine: Receive, Propose or Read for each waiting input,
+// then EndTurn.
 type Replica struct {
 	Options
 	raft      *raft.Raft
@@ -70,36 +65,30 @@ type openRead struct {
 // entryOverhead makes entries without data count too.
 const entryOverhead = 32
 
-// New returns a replica. The raft member and the state machine must have been created
-// from the state that was recovered with s.
+// New needs a member and a state machine created from what s has recovered.
 func New(o Options, r *raft.Raft, s *store.Store, t Transport, m StateMachine) *Replica {
 	return &Replica{Options: o, raft: r, store: s, transport: t, machine: m}
 }
 
-// Receive processes a message from another member.
 func (r *Replica) Receive(now time.Duration, m raft.Message) { r.raft.Step(now, m) }
 
-// Propose asks for a command to be applied. It calls done exactly once, now or in a
-// later turn, unless the process stops first.
+// Propose calls done exactly once, now or later, unless the process stops first.
 func (r *Replica) Propose(command []byte, done func(result []byte, err error)) {
 	r.failDeposed()
 	index, term, err := r.raft.Propose(command)
 	r.wait(index, term, err, done)
 }
 
-// Change asks for a change of the members. It calls done like Propose, with nil once the
-// change is committed.
+// Change calls done like Propose, with nil once the change is committed.
 func (r *Replica) Change(c raft.Change, done func(error)) {
 	r.failDeposed()
 	index, term, err := r.raft.ProposeChange(c)
 	r.wait(index, term, err, func(_ []byte, err error) { done(err) })
 }
 
-// TransferLeadership makes another member the leader, if one is ready for it. It returns
-// before that has happened.
+// TransferLeadership returns before another member leads.
 func (r *Replica) TransferLeadership() error { return r.raft.TransferLeadership() }
 
-// wait calls done when the entry of a proposal has been applied, or with the error now.
 func (r *Replica) wait(index, term uint64, err error, done func([]byte, error)) {
 	if err != nil {
 		done(nil, err)
@@ -108,9 +97,8 @@ func (r *Replica) wait(index, term uint64, err error, done func([]byte, error)) 
 	r.waiting = append(r.waiting, proposal{index, term, done})
 }
 
-// Read calls done exactly once, now or in a later turn, unless the process stops first.
-// If the error is nil, the state machine then contains every command that was
-// acknowledged before the call to Read. raft.ErrNotLeader means that it may not.
+// Read calls done exactly once, now or later, unless the process stops first. With a nil
+// error, the state machine contains every command that was acknowledged before the call.
 func (r *Replica) Read(done func(error)) {
 	r.failDeposed()
 	id, err := r.raft.Read()
@@ -121,12 +109,10 @@ func (r *Replica) Read(done func(error)) {
 	r.reads = append(r.reads, openRead{id, r.raft.Status().CurrentTerm, done})
 }
 
-// EndTurn tells Raft the time and handles all effects of the turn's inputs. After an
-// error the process must stop.
+// After an error of EndTurn the process must stop.
 func (r *Replica) EndTurn(now time.Duration) error {
 	r.raft.Tick(now)
-	// Handling an output can cause another one: once a candidate's vote or a leader's
-	// entry is durable, it may have a quorum.
+	// A durable vote or entry can complete a quorum and cause another output.
 	for {
 		out, ok := r.raft.Output()
 		if !ok {
@@ -140,7 +126,7 @@ func (r *Replica) EndTurn(now time.Duration) error {
 	return r.compact()
 }
 
-// compact does one bounded piece of the work on a snapshot, so that a turn stays short.
+// compact does one bounded piece of work, so that a turn stays short.
 func (r *Replica) compact() error {
 	switch {
 	case r.store.Saving():
@@ -159,7 +145,7 @@ func (r *Replica) compact() error {
 	return nil
 }
 
-// handle runs one pass in the order of docs/design.md, section 3.1.
+// handle follows the order of docs/design.md, section 3.1.
 func (r *Replica) handle(out raft.Output) error {
 	for _, m := range out.Appends {
 		r.transport.Send(m)
@@ -217,11 +203,8 @@ func (r *Replica) apply(e raft.Entry) {
 	}
 }
 
-// Leading reports whether this member is the leader, as far as it knows.
 func (r *Replica) Leading() bool { return r.raft.Status().Role == raft.Leader }
 
-// failDeposed answers the reads and proposals of a term that this member no longer
-// leads.
 func (r *Replica) failDeposed() {
 	s := r.raft.Status()
 	leads := func(term uint64) bool { return s.Role == raft.Leader && s.CurrentTerm == term }

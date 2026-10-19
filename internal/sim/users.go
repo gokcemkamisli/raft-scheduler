@@ -18,7 +18,7 @@ const (
 
 var taskTypes = []string{"a", "b"}
 
-// The waits are short, so that each of them ends several times in a run.
+// The waits are short, so that each ends several times in a run.
 func (p Plan) schedulerSettings() sched.Settings {
 	return sched.Settings{
 		TotalBytes: p.TotalBytes, PayloadBytes: 100, ResultBytes: 100, Tasks: 5, Dependencies: 3,
@@ -45,7 +45,6 @@ func (w *world) startUsers() {
 	}
 }
 
-// submitter submits a workflow, asks for it until it has ended, and goes on to the next.
 type submitter struct {
 	*client
 	workflow uint64 // 0 if there is none that it knows of
@@ -110,9 +109,8 @@ func randomTasks(r *rand.Rand) (tasks []sched.TaskSpec) {
 	return tasks
 }
 
-// worker is one slot. It claims a task, renews the lease while it works, and completes the
-// task. During the faults it often behaves worse than a real one: it disappears, forgets to
-// renew, or goes on with a lease that it has lost.
+// worker is one slot. During the faults it often behaves worse than a real one: it disappears,
+// forgets to renew, or goes on with a lease that it has lost.
 type worker struct {
 	*client
 	token    uint64 // 0 if it has no lease

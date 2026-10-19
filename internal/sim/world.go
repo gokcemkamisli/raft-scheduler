@@ -1,5 +1,5 @@
-// Package sim runs a whole cluster in one goroutine, with a simulated clock, network
-// and disk below the code that ships. A Plan determines every event of a run.
+// Package sim runs a whole cluster in one goroutine, with a simulated clock, network and disk
+// below the code that ships. A Plan determines every event.
 package sim
 
 import (
@@ -30,7 +30,6 @@ const (
 
 var timing = raft.Timing{ElectionTimeout: time.Second, HeartbeatInterval: 100 * time.Millisecond}
 
-// Violation is a broken property.
 type Violation struct {
 	Check  string
 	Detail string
@@ -39,7 +38,6 @@ type Violation struct {
 
 func (v *Violation) Error() string { return fmt.Sprintf("%s: %s (at %v)", v.Check, v.Detail, v.At) }
 
-// Result is the outcome of a run.
 type Result struct {
 	Violation *Violation // nil if every check held
 	Coverage  map[Situation]int
@@ -69,32 +67,30 @@ type world struct {
 	traced   int
 }
 
-// node is one member. Everything but the disk is lost in a crash.
+// node loses everything but the disk in a crash.
 type node struct {
 	number int
 	id     raft.MemberID
 	disk   *disk
 
-	up         bool
-	life       uint64 // number of starts
-	raft       *raft.Raft
-	replica    *replica.Replica
-	sessions   *session.Sessions
-	scheduler  *sched.Scheduler
-	service    *service.Service
-	inbox      []func()
-	turnQueued bool
-	busyUntil  time.Duration
-	suspended  time.Duration // how long its clock has stood still
-	lastOp     diskOp
-	// Messages sent to the member between these times are slow.
+	up                   bool
+	life                 uint64 // number of starts
+	raft                 *raft.Raft
+	replica              *replica.Replica
+	sessions             *session.Sessions
+	scheduler            *sched.Scheduler
+	service              *service.Service
+	inbox                []func()
+	turnQueued           bool
+	busyUntil            time.Duration
+	suspended            time.Duration // how long its clock has stood still
+	lastOp               diskOp
 	slowSince, slowUntil time.Duration
 	diskFails            bool // the next disk operation returns an error
 	diskFailed           bool // one has, since the last power loss
 	damaged              bool // something it had synced has changed
 	dead                 bool // it has stopped for good
 
-	// What the current turn has done so far.
 	sentAppends, savedEntries bool
 	votedIn                   uint64 // last term it granted a vote in
 
@@ -103,7 +99,7 @@ type node struct {
 	caughtUp  time.Duration // when it last had almost all committed entries
 }
 
-// Run executes a plan. If trace is not nil it receives one JSON object per event.
+// Run writes one JSON object per event to trace, unless it is nil.
 func Run(p Plan, trace io.Writer) Result {
 	w := &world{
 		plan:    p,
@@ -146,7 +142,6 @@ func Run(p Plan, trace io.Writer) Result {
 	return Result{Violation: w.oracle.violation, Coverage: w.coverage, Committed: len(w.oracle.committed), History: w.answered(), Applied: w.oracle.ledger.ran}
 }
 
-// start recovers a member from its disk. It may crash again while it does.
 func (w *world) start(n *node) {
 	n.life++
 	w.guard(n, func() {
@@ -182,8 +177,8 @@ func (w *world) start(n *node) {
 	})
 }
 
-// genesis is the snapshot from which a member starts. It has a state like any other,
-// because a leader may send it. A spare member knows no cluster yet.
+// genesis has a state like any other, because a leader may send it. A spare member knows no
+// cluster yet.
 func (w *world) genesis(n *node) raft.Snapshot {
 	s := raft.Snapshot{State: n.sessions.Snapshot()}
 	if n.number >= w.plan.Members {
@@ -196,10 +191,8 @@ func (w *world) genesis(n *node) raft.Snapshot {
 	return s
 }
 
-// firstIndex is the first index after the genesis snapshot.
 const firstIndex = 2
 
-// clock returns the time on a member's own clock.
 func (w *world) clock(n *node) time.Duration {
 	return (w.now - n.suspended) * time.Duration(w.plan.ClockRates[n.number]) / 1000
 }
@@ -209,7 +202,6 @@ func (w *world) tick(n *node) {
 	w.after(tickInterval, func() { w.tick(n) })
 }
 
-// wake queues a turn. Inputs that arrive before it starts share it.
 func (w *world) wake(n *node) {
 	if !n.up || n.turnQueued {
 		return
@@ -244,8 +236,7 @@ func (w *world) turn(n *node) {
 	})
 }
 
-// stopAfter stops a member that has returned an error. After a failed operation it
-// starts again, but damage does not go away.
+// stopAfter restarts a member after a failed operation, but not after damage.
 func (w *world) stopAfter(n *node, err error) {
 	switch {
 	case errors.Is(err, errDisk):
@@ -263,7 +254,6 @@ func (w *world) stopAfter(n *node, err error) {
 // crash unwinds the turn of the running member.
 type crash struct{ fault Fault }
 
-// guard runs a member's code and handles a crash in the middle of it.
 func (w *world) guard(n *node, code func()) {
 	w.running = n
 	defer func() {

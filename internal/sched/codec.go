@@ -10,7 +10,6 @@ import (
 
 var errMalformed = errors.New("malformed encoding")
 
-// encoder appends values in the order in which a decoder reads them back.
 type encoder []byte
 
 func (e *encoder) uint(v uint64) { *e = binary.AppendUvarint(*e, v) }
@@ -27,7 +26,7 @@ func (e *encoder) duration(v time.Duration) { e.uint(uint64(v)) }
 func (e *encoder) bytes(v []byte)           { e.int(len(v)); *e = append(*e, v...) }
 func (e *encoder) string(v string)          { e.int(len(v)); *e = append(*e, v...) }
 
-// decoder returns zero values once something was wrong. The error is checked at the end.
+// decoder returns zero values after an error, which end reports.
 type decoder struct {
 	rest []byte
 	err  error
@@ -43,7 +42,6 @@ func (d *decoder) uint() uint64 {
 	return v
 }
 
-// atMost returns v, or 0 with an error if it is larger than max.
 func (d *decoder) atMost(v, max uint64) int {
 	if v > max {
 		d.rest, d.err = nil, errMalformed
@@ -54,8 +52,7 @@ func (d *decoder) atMost(v, max uint64) int {
 
 func (d *decoder) int() int { return d.atMost(d.uint(), math.MaxInt64) }
 
-// items reads how many items follow and lets the caller read each of them. It stops at the
-// first error, or a small input could ask for much memory.
+// items stops at the first error, or a small input could ask for much memory.
 func (d *decoder) items() func(yield func(int) bool) {
 	return func(yield func(int) bool) {
 		for i := range d.length() {
@@ -66,7 +63,7 @@ func (d *decoder) items() func(yield func(int) bool) {
 	}
 }
 
-// length reads a number of items or bytes that follow. Each item takes a byte at least.
+// length accepts no more than the rest of the input: every item takes a byte at least.
 func (d *decoder) length() int {
 	v := d.uint()
 	return d.atMost(v, uint64(len(d.rest))) // of the rest after v
@@ -95,8 +92,7 @@ func (d *decoder) bool() bool {
 
 func (d *decoder) duration() time.Duration { return time.Duration(d.int()) }
 
-// bytes returns a copy. A part of the input would keep all of it in memory, and a snapshot is
-// much larger than a payload.
+// bytes returns a copy, because a part of a snapshot would keep all of it in memory.
 func (d *decoder) bytes() []byte { return bytes.Clone(d.next()) }
 
 func (d *decoder) string() string { return string(d.next()) }
@@ -108,7 +104,6 @@ func (d *decoder) next() []byte {
 	return v
 }
 
-// end returns an error if a value was malformed or something is left.
 func (d *decoder) end() error {
 	if len(d.rest) > 0 {
 		return errMalformed

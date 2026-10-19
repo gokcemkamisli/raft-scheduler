@@ -12,12 +12,10 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/session"
 )
 
-// patience is how long a client waits before it tries the next member. It is longer than a
-// claim waits for a task.
+// patience is longer than a claim waits for a task.
 const patience = pollTime + 300*time.Millisecond
 
-// client speaks the session protocol of docs/design.md, section 7.4: it has one request
-// outstanding and repeats it until it has an answer.
+// client has one request outstanding and repeats it (docs/design.md, section 7.4).
 type client struct {
 	w       *world
 	id      int
@@ -29,14 +27,11 @@ type client struct {
 	nextTry time.Duration
 	turns   uint64
 	sent    uint64
-	// next returns the next request, or nil if there is nothing to do now.
-	next func(*rand.Rand) *request
+	next    func(*rand.Rand) *request
 }
 
 type request struct {
-	// send hands a copy to a member, which calls the function once it has an answer.
-	send func(*node, func(error))
-	// mayGiveUp says that the client may go on without an answer.
+	send      func(*node, func(error))
 	mayGiveUp bool
 	// lost is called if the session has ended, so that there will never be an answer.
 	lost func()
@@ -68,7 +63,6 @@ func (c *client) run() {
 	}
 }
 
-// deliver hands a member a copy of a request. The answer takes no time.
 func (c *client) deliver(n *node, q *request) {
 	if !n.up {
 		return
@@ -126,8 +120,6 @@ func (c *client) close() *request {
 	}}
 }
 
-// do returns the request to run a command. If the client has not given it up, then is called
-// with the result.
 func (c *client) do(command []byte, then func(sched.Result)) *request {
 	c.seq++
 	id, seq := c.session, c.seq
@@ -148,8 +140,7 @@ func (c *client) do(command []byte, then func(sched.Result)) *request {
 	return q
 }
 
-// runReader asks every member, because a deposed leader is the one that may answer with
-// an old state.
+// runReader asks every member, because a deposed leader may answer with an old state.
 func (w *world) runReader() {
 	for _, n := range w.nodes {
 		if !n.up {

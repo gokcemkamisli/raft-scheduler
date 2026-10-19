@@ -6,7 +6,6 @@ import (
 	"slices"
 )
 
-// Snapshot returns the settings and all workflows. What follows from them is left out.
 func (s *Scheduler) Snapshot() []byte {
 	var e encoder
 	s.settings.encode(&e)
@@ -18,8 +17,7 @@ func (s *Scheduler) Snapshot() []byte {
 	return e
 }
 
-// Restore replaces everything with the state in a snapshot. The store has checked its
-// checksum, so only a bug can make it unreadable.
+// Restore panics on malformed input: the store has checked it, so only a bug can cause that.
 func (s *Scheduler) Restore(state []byte) {
 	d := decoder{rest: state}
 	restored := New(decodeSettings(&d))
@@ -34,7 +32,6 @@ func (s *Scheduler) Restore(state []byte) {
 	*s = *restored
 }
 
-// index fills in what follows from the workflows.
 func (s *Scheduler) index() {
 	for _, w := range s.sortedWorkflows() {
 		s.used += w.cost()

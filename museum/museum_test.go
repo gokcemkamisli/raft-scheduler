@@ -1,5 +1,5 @@
-// Package museum holds classic bugs as patches. Each one is applied to a copy of the
-// repository, and the simulator must catch it with the check that the patch names.
+// Package museum holds classic bugs as patches. The simulator must catch each with the check
+// that its patch names.
 package museum
 
 import (
@@ -50,7 +50,8 @@ func TestSimulatorCatchesEveryBug(t *testing.T) {
 				t.Fatalf("the patched code does not build: %v\n%s", err, out)
 			}
 			out, err := run(t, dir, "./sim", "-profile", fields("Profile")[0], "-runs", fields("Runs")[0])
-			// One bug can break several checks. Which one notices it first depends on the seed.
+			// One bug can break several checks. Which one notices it first depends on the
+			// seed.
 			checks := fields("Caught by")
 			i := slices.IndexFunc(checks, func(check string) bool { return strings.Contains(out, "sim: "+check) })
 			if err == nil || i < 0 {
@@ -64,8 +65,8 @@ func TestSimulatorCatchesEveryBug(t *testing.T) {
 	}
 }
 
-// copyRepository copies what the simulator is built from. The test reads the files
-// itself, not through a command, so that go test does not reuse an old result.
+// copyRepository reads the files itself, not through a command, so that go test does not reuse
+// an old result.
 func copyRepository(t *testing.T, dir string) {
 	t.Helper()
 	for _, part := range []string{"internal", "cmd"} {
@@ -84,7 +85,6 @@ func copyRepository(t *testing.T, dir string) {
 	}
 }
 
-// run returns the combined output of a command.
 func run(t *testing.T, dir, name string, args ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command(name, args...)

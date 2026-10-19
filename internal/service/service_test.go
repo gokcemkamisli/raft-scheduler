@@ -22,8 +22,7 @@ type nowhere struct{}
 
 func (nowhere) Send(raft.Message) {}
 
-// member is the only member of its cluster that is alive. So it leads at once if there is no
-// other, or never.
+// member leads at once if it is the only voter, or never.
 type member struct {
 	*testing.T
 	*Service
@@ -72,7 +71,7 @@ func (m *member) turn(later time.Duration) {
 	}
 }
 
-// wait lets a time pass that begins with the next turn, as every measured wait does.
+// wait begins with the next turn, as every measured wait does.
 func (m *member) wait(d time.Duration) {
 	m.Helper()
 	m.turn(0)
@@ -103,7 +102,6 @@ func (m *member) do(id, seq uint64, command []byte) (r sched.Result) {
 	return r
 }
 
-// answer is what a claim has got, if anything.
 type answer struct {
 	lease Lease
 	err   error

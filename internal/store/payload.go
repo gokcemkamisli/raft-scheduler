@@ -7,8 +7,7 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
 
-// encodePayload returns the content of a log batch. Every batch repeats the hard
-// state, so the last one alone gives it.
+// encodePayload repeats the hard state, so the last batch alone gives it.
 func encodePayload(hs raft.HardState, entries []raft.Entry) []byte {
 	b := binary.AppendUvarint(nil, hs.CurrentTerm)
 	b = binary.AppendUvarint(b, uint64(hs.VotedFor))
@@ -37,7 +36,7 @@ func decodePayload(b []byte) (hs raft.HardState, entries []raft.Entry, err error
 	return hs, entries, nil
 }
 
-// decoder reads values from the front of rest. After a failure it returns zero values.
+// decoder returns zero values after a failure.
 type decoder struct {
 	rest   []byte
 	failed bool

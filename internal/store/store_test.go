@@ -17,7 +17,6 @@ func entry(index, term uint64, data string) raft.Entry {
 	return raft.Entry{Index: index, Term: term, Data: []byte(data)}
 }
 
-// small makes every batch start a segment and cuts snapshots into tiny chunks.
 var small = Options{SegmentBytes: 1, ChunkBytes: 3}
 
 func snapshotAt(index, term uint64, state string) raft.Snapshot {
@@ -124,8 +123,7 @@ func TestSaveRemovesOnlyWhatIsNotNeeded(t *testing.T) {
 	}
 }
 
-// The hard state is only in the log. A save that keeps no entries must keep the newest
-// batch all the same.
+// Without entries to keep, the newest batch is still needed for its hard state.
 func TestSaveKeepsTheVote(t *testing.T) {
 	dir := mustCreate(t, small)
 	s, _ := mustOpen(t, dir, small)
@@ -231,7 +229,6 @@ func FuzzDecodeTrailer(f *testing.F) {
 	})
 }
 
-// openFiles counts the files that have not been closed.
 type openFiles struct {
 	FS
 	count int
@@ -276,7 +273,7 @@ func TestAbandonedSnapshotIsClosed(t *testing.T) {
 	}
 }
 
-// Without the check, a save would write no part of the state and still succeed.
+// A save would write nothing of the state and still succeed.
 func TestChunksOfNoBytesAreRefused(t *testing.T) {
 	dir := Dir(t.TempDir())
 	if err := Create(dir, Options{SegmentBytes: 1 << 20, ChunkBytes: 1}, snapshotAt(1, 0, "genesis")); err != nil {

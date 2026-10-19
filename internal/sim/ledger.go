@@ -10,9 +10,9 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/session"
 )
 
-// ledger is a second implementation of the sessions and the scheduler. It is written from
-// docs/design.md, section 7, for one purpose: to be obviously right. It keeps no queues, no
-// totals and no table of leases, but looks at every workflow whenever it needs one of them.
+// ledger is a second implementation of sessions and scheduler, written from docs/design.md,
+// section 7, to be obviously right. It keeps no queues, totals or tables, but looks at every
+// workflow each time.
 type ledger struct {
 	w         *world
 	settings  sched.Settings
@@ -62,7 +62,6 @@ func newLedger(w *world) *ledger {
 	}
 }
 
-// apply returns the answer that the request at an index must get.
 func (l *ledger) apply(index uint64, request []byte) (session.Status, uint64, sched.Result) {
 	q, _ := session.DecodeRequest(request)
 	a := l.sessions[q.Session]
@@ -209,8 +208,6 @@ func (l *ledger) submit(index uint64, specs []sched.TaskSpec) sched.Result {
 	return sched.Result{Status: sched.OK, Workflow: index}
 }
 
-// bytes returns what a workflow is charged for: 200 bytes, and for each task 200 bytes, its
-// fields, and its result or the space for one.
 func (w *plannedWorkflow) bytes() int {
 	sum := 200
 	for _, t := range w.tasks {
@@ -231,7 +228,6 @@ func (l *ledger) end(w *plannedWorkflow, state sched.WorkflowState) {
 	}
 }
 
-// readySince returns the index of the entry that made a task ready, or 0 if it is not.
 func (t *plannedTask) readySince() uint64 {
 	if t.workflow.state != sched.WorkflowRunning || t.leased || t.waiting || t.succeeded != 0 {
 		return 0
@@ -258,7 +254,7 @@ func (l *ledger) oldestReady(types []string) *plannedTask {
 	if len(ready) == 0 {
 		return nil
 	}
-	// Among equals it returns the first, which is the oldest workflow's first task.
+	// The first among equals is the first task of its workflow.
 	return slices.MinFunc(ready, func(a, b *plannedTask) int { return cmp.Compare(a.readySince(), b.readySince()) })
 }
 
@@ -330,7 +326,7 @@ func (l *ledger) fire(index uint64, timer sched.Timer) sched.Result {
 	return late
 }
 
-// waited checks a wait that ends now. The leader may have measured it with the fastest clock.
+// waited allows for a leader with the fastest clock.
 func (l *ledger) waited(since, d time.Duration) {
 	fastest := time.Duration(slices.Max(l.w.plan.ClockRates))
 	if passed := l.w.now - since; passed < d*1000/fastest {
@@ -348,7 +344,6 @@ func (l *ledger) coverStaleCompletion(token uint64) {
 	}
 }
 
-// compare returns what a scheduler has that differs from this ledger, or "".
 func (l *ledger) compare(s *sched.Scheduler) string {
 	for _, id := range sortedKeys(l.workflows) {
 		want := l.workflows[id]

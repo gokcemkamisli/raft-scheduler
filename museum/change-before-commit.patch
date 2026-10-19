@@ -8,13 +8,13 @@ Caught by: a new leader has every entry committed in earlier terms
 Caught by: the same entry is committed everywhere
 
 diff --git a/internal/raft/membership.go b/internal/raft/membership.go
-index 174cb8b..871e77c 100644
+index a595c2a..f72bfec 100644
 --- a/internal/raft/membership.go
 +++ b/internal/raft/membership.go
-@@ -47,7 +47,7 @@ func (r *Raft) ProposeChange(c Change) (index, term uint64, err error) {
- 	// Two leaders must not go on from the same configuration with different changes, or
- 	// both could find a quorum. So the last change has to be committed, and an entry of
- 	// this term too: it proves that no change of an earlier leader is still to come.
+@@ -37,7 +37,7 @@ func (r *Raft) ProposeChange(c Change) (index, term uint64, err error) {
+ 	}
+ 	// Two leaders must not change the same configuration in different ways. An entry of this
+ 	// term proves that no change of an earlier leader is still to come.
 -	if r.log.configurationIndex() > r.commitIndex || r.commitIndex < r.termStart {
 +	if r.log.configurationIndex() > r.commitIndex {
  		return 0, 0, ErrNotReady

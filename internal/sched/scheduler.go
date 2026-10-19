@@ -1,9 +1,5 @@
-// Package sched is the replicated state machine of the scheduler: workflows, tasks and the
-// leases of workers.
-//
-// It is pure. The state after a command depends only on the commands before it, never on
-// a clock, so all members agree. What has to wait for time is an armed Timer. The leader
-// measures it and proposes TimerFired.
+// Package sched is the replicated state machine for workflows, tasks and leases. It has no
+// clock: the leader measures each armed Timer and proposes TimerFired.
 package sched
 
 import (
@@ -15,10 +11,9 @@ import (
 	"time"
 )
 
-// Settings are the same on every member and never change, because Apply decides with them.
+// Settings must be the same on every member and never change, because Apply decides with them.
 type Settings struct {
-	// TotalBytes bounds what all workflows together may take, with the space reserved for
-	// results that do not exist yet.
+	// TotalBytes includes the space reserved for results that do not exist yet.
 	TotalBytes      int
 	PayloadBytes    int // of one task
 	ResultBytes     int // of one task
@@ -26,12 +21,11 @@ type Settings struct {
 	Dependencies    int // of one task
 	LeaseDuration   time.Duration
 	AttemptDuration time.Duration // however often the lease is renewed
-	// Backoff is the wait after the first failed attempt. It doubles with each further one.
+	// Backoff doubles with each failed attempt.
 	Backoff, MaxBackoff time.Duration
 	Retention           time.Duration // of a finished workflow
 }
 
-// DefaultSettings returns the limits and durations of docs/design.md, section 7.1.
 func DefaultSettings() Settings {
 	return Settings{
 		TotalBytes: 64 << 20, PayloadBytes: 16 << 10, ResultBytes: 16 << 10, Tasks: 256, Dependencies: 32,
@@ -41,15 +35,13 @@ func DefaultSettings() Settings {
 }
 
 const (
-	maxTypeBytes = 100
-	maxTypes     = 32 // in one claim
-	maxAttempts  = 1000
-	// taskOverhead and workflowOverhead stand for the memory besides the encoded fields.
+	maxTypeBytes     = 100
+	maxTypes         = 32 // in one claim
+	maxAttempts      = 1000
 	taskOverhead     = 200
 	workflowOverhead = 200
 )
 
-// Validate reports why a workflow could never be accepted.
 func (s Settings) Validate(tasks []TaskSpec) error {
 	if len(tasks) == 0 || len(tasks) > s.Tasks {
 		return fmt.Errorf("%d tasks, want 1 to %d", len(tasks), s.Tasks)
@@ -87,10 +79,8 @@ func (s Settings) validateTask(position int, t TaskSpec) error {
 	return nil
 }
 
-// WorkflowState is where a workflow stands.
 type WorkflowState byte
 
-// The states of a workflow. All but the first are final.
 const (
 	WorkflowRunning WorkflowState = iota + 1
 	WorkflowSucceeded
@@ -98,10 +88,9 @@ const (
 	WorkflowCancelled
 )
 
-// TaskState is where a task stands.
 type TaskState byte
 
-// The states of a task. The last three are final.
+// The last three are final.
 const (
 	TaskBlocked TaskState = iota + 1 // A dependency has not succeeded yet.
 	TaskReady
@@ -112,14 +101,13 @@ const (
 	TaskCancelled
 )
 
-// Workflow is a workflow with the tasks in the order in which they were submitted.
 type Workflow struct {
 	ID    uint64 // index of the entry that submitted it
 	State WorkflowState
 	Tasks []Task
 }
 
-// Task is a task of a workflow. Its payload and result are never modified, only replaced.
+// Task has a payload and a result that are never modified, only replaced.
 type Task struct {
 	TaskSpec
 	State      TaskState
@@ -132,18 +120,16 @@ type Task struct {
 
 func (t *Task) finished() bool { return t.State >= TaskSucceeded }
 
-// taskRef names a task for as long as its workflow exists.
 type taskRef struct {
 	workflow uint64
 	position int
 }
 
-// Scheduler holds all workflows. Its methods must not be called concurrently.
 type Scheduler struct {
 	settings  Settings
 	workflows map[uint64]*Workflow
 
-	// All below follows from the workflows. It exists to find things quickly.
+	// All below follows from the workflows.
 	used   int                  // bytes, see cost
 	ready  map[string][]taskRef // by type, the one that has been ready for longest first
 	leases map[uint64]taskRef   // by token
@@ -151,16 +137,14 @@ type Scheduler struct {
 	newTimers []Timer
 }
 
-// New returns a scheduler without workflows.
 func New(s Settings) *Scheduler {
 	return &Scheduler{settings: s, workflows: map[uint64]*Workflow{}, ready: map[string][]taskRef{}, leases: map[uint64]taskRef{}}
 }
 
 func (s *Scheduler) task(ref taskRef) *Task { return &s.workflows[ref.workflow].Tasks[ref.position] }
 
-// Apply runs the command of the log entry at index and returns the encoded Result. It
-// returns nil if a claim has found nothing: the session then does not count the claim as run,
-// so that it can be repeated under the same number. Apply accepts any bytes.
+// Apply accepts any bytes. It returns nil if a claim has found nothing, so that the session
+// lets it run again.
 func (s *Scheduler) Apply(index uint64, b []byte) []byte {
 	c, err := DecodeCommand(b)
 	if err != nil {
@@ -201,7 +185,6 @@ func (s *Scheduler) submit(index uint64, specs []TaskSpec) Result {
 	return Result{Status: OK, Workflow: w.ID}
 }
 
-// unblock makes the tasks ready whose dependencies have all succeeded.
 func (s *Scheduler) unblock(index uint64, w *Workflow) {
 	for i := range w.Tasks {
 		unfinished := func(d int) bool { return w.Tasks[d].State != TaskSucceeded }
@@ -229,8 +212,6 @@ func (s *Scheduler) cancel(id uint64) Result {
 	return Result{Status: OK}
 }
 
-// end finishes a workflow and gives up the tasks that have not finished, with the space that
-// was reserved for their results.
 func (s *Scheduler) end(w *Workflow, state WorkflowState) {
 	before := w.cost()
 	w.State = state
@@ -260,7 +241,6 @@ func (s *Scheduler) removeReady(ref taskRef) {
 	}
 }
 
-// oldestReady returns the task of one of the types that has been ready for longest.
 func (s *Scheduler) oldestReady(types []string) (oldest taskRef, ok bool) {
 	for _, name := range types {
 		if len(s.ready[name]) == 0 {
@@ -278,10 +258,8 @@ func (s *Scheduler) compareReady(a, b taskRef) int {
 	return cmp.Or(cmp.Compare(s.task(a).ReadySince, s.task(b).ReadySince), cmp.Compare(a.position, b.position))
 }
 
-// Ready returns how many tasks of a type wait for a worker.
 func (s *Scheduler) Ready(name string) int { return len(s.ready[name]) }
 
-// Workflow returns a workflow, or false if there is none with this ID.
 func (s *Scheduler) Workflow(id uint64) (Workflow, bool) {
 	w := s.workflows[id]
 	if w == nil {
@@ -290,7 +268,6 @@ func (s *Scheduler) Workflow(id uint64) (Workflow, bool) {
 	return Workflow{ID: w.ID, State: w.State, Tasks: slices.Clone(w.Tasks)}, true
 }
 
-// ValidateTypes reports why a claim could never be accepted.
 func ValidateTypes(types []string) error {
 	if len(types) == 0 || len(types) > maxTypes {
 		return fmt.Errorf("%d task types, want 1 to %d", len(types), maxTypes)
@@ -326,8 +303,8 @@ func (s *Scheduler) renew(token uint64) Result {
 	return Result{Status: OK}
 }
 
-// complete is where fencing happens: only the lease that is active now can end the attempt.
-// OK means that it did, not that the task has succeeded.
+// complete is where fencing happens. OK means that the lease was active, not that the task
+// succeeded.
 func (s *Scheduler) complete(index uint64, c Command) Result {
 	ref, ok := s.leases[c.Token]
 	if !ok {
@@ -338,8 +315,8 @@ func (s *Scheduler) complete(index uint64, c Command) Result {
 	case !c.Success:
 		s.endAttempt(ref, c.Result)
 	case len(c.Result) > t.MaxResultBytes:
-		// Another attempt would most likely return as much. A refusal would leave the task
-		// running for good.
+		// Another attempt would most likely return as much, and a refusal would leave the task
+		// running.
 		t.Attempts = t.MaxAttempts
 		s.endAttempt(ref, []byte("the result is larger than the task allows"))
 	default:
@@ -361,8 +338,6 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
 	}
 }
 
-// endAttempt ends an attempt that has failed or taken too long. The task waits for the
-// next one, or its workflow fails.
 func (s *Scheduler) endAttempt(ref taskRef, message []byte) {
 	w, t := s.workflows[ref.workflow], s.task(ref)
 	delete(s.leases, t.Token)
@@ -383,9 +358,7 @@ func (s *Scheduler) remove(id uint64) {
 	delete(s.workflows, id)
 }
 
-// cost returns the bytes that are charged for a workflow. While a task can still get a
-// result, the space for the largest one is reserved. So a completion always fits, and
-// finished work never waits for room.
+// cost reserves the space for the largest result, so a completion always fits.
 func (w *Workflow) cost() int {
 	sum := workflowOverhead
 	for i := range w.Tasks {

@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// Plan describes a run completely: together with the build it determines every
-// event.
+// Plan determines every event of a run, together with the build.
 type Plan struct {
 	Seed    uint64 `json:"seed"`
 	Profile string `json:"profile"`
@@ -24,67 +23,56 @@ type Plan struct {
 	KeepEntries    uint64        `json:"keepEntries"`
 	TotalBytes     int           `json:"totalBytes"` // that all workflows may take
 	MaxDelay       time.Duration `json:"maxDelay"`
-	// Steady gives every message the same delay. So messages that are sent together arrive
-	// together and in order, as on a good connection.
+	// Steady gives every message the same delay, so they keep their order and arrive together.
 	Steady bool `json:"steady,omitempty"`
 	// Loss, Duplicates and Late are chances per thousand messages. A late one can arrive
 	// several elections after it was sent.
 	Loss       int `json:"loss"`
 	Duplicates int `json:"duplicates"`
 	Late       int `json:"late"`
-	// ClockRates holds the speed of each member's clock in thousandths.
+	// ClockRates are in thousandths.
 	ClockRates []int64 `json:"clockRates"`
 
 	Faults []Fault `json:"faults"`
-	// FaultsEnd is when all faults stop. By End the cluster must have recovered.
+	// By End, long after FaultsEnd, the cluster must have recovered.
 	FaultsEnd time.Duration `json:"faultsEnd"`
 	End       time.Duration `json:"end"`
 }
 
-// FaultKind says what a fault does to a member.
 type FaultKind string
 
 const (
-	// ProcessCrash stops the process. The page cache survives.
+	// ProcessCrash keeps the page cache.
 	ProcessCrash FaultKind = "process crash"
 	// PowerLoss also loses a random part of what was not synced.
 	PowerLoss FaultKind = "power loss"
-	// DiskFails lets the member's next disk operation fail.
 	DiskFails FaultKind = "disk fails"
-	// Damage is a process crash that also changes a bit the member has synced.
+	// Damage is a process crash that also changes a synced bit.
 	Damage FaultKind = "damage"
-	// Cut blocks links between the member and its peers.
-	Cut FaultKind = "cut"
-	// Slow holds back messages to the member, the later ones for longer, like a queue that
-	// fills up. What arrives was sent up to seconds ago.
-	Slow FaultKind = "slow"
-	// Stall delays the member's next turn.
+	Cut    FaultKind = "cut"
+	// Slow holds back later messages for longer, like a queue that fills up.
+	Slow  FaultKind = "slow"
 	Stall FaultKind = "stall"
 	// Suspend is a stall during which the member's clock stands still too.
 	Suspend FaultKind = "suspend"
 )
 
-// Fault happens once: at the time At, or if When is set, when a member first
-// reaches that situation after At.
+// Fault happens once: at the time At, or when a member first reaches When after that.
 type Fault struct {
 	Kind FaultKind     `json:"kind"`
 	At   time.Duration `json:"at"`
-	// For is how long the member is down, cut off, slowed down or stalled.
-	For time.Duration `json:"for"`
-	// Node is the member to hit. With When, it is the member in the situation.
+	For  time.Duration `json:"for"`
+	// Node is the member to hit, or with When the only one that counts.
 	Node int       `json:"node"`
 	When Situation `json:"when,omitempty"`
 	// Skip ignores that many occurrences of the situation.
 	Skip int `json:"skip,omitempty"`
 
-	// For Cut: the other ends, and which directions are blocked. The member itself may
-	// be among them, which changes nothing.
 	Peers    []int `json:"peers,omitempty"`
 	Inbound  bool  `json:"inbound,omitempty"`
 	Outbound bool  `json:"outbound,omitempty"`
 }
 
-// profiles steer the generator towards different situations.
 var profiles = map[string]func(*rand.Rand, *Plan){
 	"crash": func(r *rand.Rand, p *Plan) {
 		for range 4 + r.IntN(8) {
@@ -119,8 +107,8 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 		buildFigure8(r, p)
 		p.Steady, p.Late = true, 0
 	},
-	// Members are replaced one by one. A leader that has just proposed a change is often cut
-	// off or crashes, so the next one may never have heard of it and propose another.
+	// Members are replaced one by one. A leader that has just proposed a change is often lost,
+	// so the next one may propose another.
 	"replace": func(r *rand.Rand, p *Plan) {
 		p.Spares, p.FaultsEnd, p.End = 2+r.IntN(3), 20*time.Second, 35*time.Second
 		if r.IntN(3) == 0 {
@@ -132,10 +120,8 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 			p.Faults = append(p.Faults, cut, crash, randomCut(r, p), randomCrash(r, p))
 		}
 	},
-	// Each round builds two rival removals. The first leader is cut off with its own. The
-	// next one cannot reach some of the others either, and proposes another removal with the
-	// rest. Then the first one comes back and finds those that have heard of neither. Each
-	// removal lowers the quorum, so both leaders may find one.
+	// Two rival removals: the first leader is cut off with its own, the next one proposes
+	// another. Each lowers the quorum, so both may find one once the first comes back.
 	"rivals": func(r *rand.Rand, p *Plan) {
 		const round = 8 * time.Second
 		p.Members, p.Spares, p.FaultsEnd, p.End = 3, 4, 4*round, 4*round+16*time.Second
@@ -153,9 +139,8 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 			}
 		}
 	},
-	// Each round builds a stale read. Answers reach the leader late, then it can no longer
-	// send. The others elect a new leader, but the old one keeps hearing from its followers
-	// and does not step down. Its proof that it leads must not come from these answers.
+	// A stale read: old answers keep a leader that can no longer send from stepping down while
+	// the others elect a new one.
 	"stale": func(r *rand.Rand, p *Plan) {
 		const round = 9 * time.Second
 		p.FaultsEnd, p.End = 3*round, 3*round+12*time.Second
@@ -170,10 +155,10 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 	},
 }
 
-// buildFigure8 builds Figure 8 of the paper in each round. The first leader's entries stay on
-// a minority, and the second one has nothing but its no-op. The next one spreads the old
-// entries and crashes once a majority has them, so the second can overwrite them. Messages
-// with one entry keep the no-op of a term behind the old entries.
+// buildFigure8 leaves the first leader's entries on a minority and the second leader with
+// nothing but its no-op. The third spreads the old entries and crashes once a majority has
+// them, so the second can overwrite them. Messages with one entry keep the no-op of a term
+// behind the old entries.
 func buildFigure8(r *rand.Rand, p *Plan) {
 	p.Members, p.MaxAppendBytes, p.FaultsEnd, p.End = 5, 0, 40*time.Second, 55*time.Second
 	p.MaxDelay = between(r, 2*time.Millisecond, 15*time.Millisecond)
@@ -191,13 +176,10 @@ func buildFigure8(r *rand.Rand, p *Plan) {
 	}
 }
 
-// nodes returns the number of members that ever belong to the cluster.
 func (p Plan) nodes() int { return p.Members + p.Spares }
 
-// Profiles returns the names of all profiles.
 func Profiles() []string { return slices.Sorted(maps.Keys(profiles)) }
 
-// NewPlan generates the plan for a seed.
 func NewPlan(profile string, seed uint64) (Plan, error) {
 	fill, ok := profiles[profile]
 	if !ok {
@@ -263,7 +245,6 @@ func between(r *rand.Rand, low, high time.Duration) time.Duration {
 	return low + time.Duration(r.Int64N(int64(high-low)))
 }
 
-// purpose is what random numbers are for.
 type purpose uint64
 
 const (
@@ -278,9 +259,8 @@ const (
 	forOperator
 )
 
-// random returns the generator for the decision that a and b number among those with the
-// same purpose. Decisions do not share a stream, so removing one fault from a plan leaves
-// the others as they were.
+// random gives each decision a stream of its own, so removing one fault from a plan leaves the
+// others as they were.
 func random(seed uint64, p purpose, a, b uint64) *rand.Rand {
 	const odd = 0x9e3779b97f4a7c15
 	return rand.New(rand.NewPCG(seed, ((uint64(p)*odd+a)*odd+b)*odd))

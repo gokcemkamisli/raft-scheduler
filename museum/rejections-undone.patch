@@ -7,13 +7,13 @@ Runs: 150
 Caught by: the cluster recovers when faults stop
 
 diff --git a/internal/raft/replication.go b/internal/raft/replication.go
-index 8d3d0bf..874b1e2 100644
+index 98292a5..b7661e7 100644
 --- a/internal/raft/replication.go
 +++ b/internal/raft/replication.go
-@@ -237,7 +237,7 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
- 	// The follower refuses everything that was sent behind the conflict too, and those
- 	// answers know less about it. So nextIndex never moves forward here, or the leader
- 	// would send the same entries again and again.
+@@ -222,7 +222,7 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
+ 	// The follower also refuses what was sent behind the conflict, and those answers know
+ 	// less. If nextIndex went forward here, the leader would send the same entries again and
+ 	// again.
 -	f.nextIndex = max(f.matchIndex+1, min(f.nextIndex, next, b.PrevLogIndex))
 +	f.nextIndex = max(f.matchIndex+1, min(next, b.PrevLogIndex))
  }

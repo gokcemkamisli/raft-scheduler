@@ -1,7 +1,5 @@
-// Package timer measures the waits of a replicated state machine.
-//
-// The state says what waits and for how long, but not since when, because clocks differ
-// between members. Only the leader measures, and what it finds goes through the log.
+// Package timer measures the waits of a replicated state machine on the leader's clock. The
+// state says how long a wait takes, but not since when, because clocks differ.
 package timer
 
 import (
@@ -10,23 +8,19 @@ import (
 	"time"
 )
 
-// Source is a state machine with timers. A key names a wait exactly as it was when it
-// began, so a key that is outdated is no longer armed.
+// Source names a wait exactly as it was when it began, so an outdated key is no longer armed.
 type Source[K any] interface {
-	// Armed returns every armed timer.
 	Armed() []K
-	// TakeNew returns the timers that were armed since the last call. Some may no longer be.
+	// TakeNew returns the timers armed since the last call. Some may no longer be.
 	TakeNew() []K
-	// Duration returns how long a timer takes, or false if it is not armed.
+	// Duration returns false if the timer is not armed.
 	Duration(K) (time.Duration, bool)
 }
 
-// retryInterval is after what time a timer that is still armed is due again. The proposal
-// may have been refused, for example during a leadership transfer.
+// retryInterval is for proposals that were refused, for example during a leadership transfer.
 const retryInterval = time.Second
 
-// Table measures the timers of a Source on the clock of the leader. A new leader starts all
-// of them again, so a timer can be late, but never early.
+// Table starts all timers again on a new leader, so a timer can be late, but never early.
 type Table[K any] struct {
 	source  Source[K]
 	leading bool
@@ -34,11 +28,10 @@ type Table[K any] struct {
 	limit   int // of waiting, before the timers that are no longer armed are removed
 }
 
-// NewTable returns a table for the timers of a source.
 func NewTable[K any](s Source[K]) *Table[K] { return &Table[K]{source: s} }
 
-// Due returns the timers whose time has passed. The leader has to propose them. Due must be
-// called at the start of each turn, by followers too.
+// Due must be called at the start of each turn, by followers too. The leader proposes the
+// result.
 func (t *Table[K]) Due(now time.Duration, leading bool) (due []K) {
 	begun := t.source.TakeNew() // Followers drop them, or the source would collect them forever.
 	switch {
@@ -54,8 +47,7 @@ func (t *Table[K]) Due(now time.Duration, leading bool) (due []K) {
 			heap.Push(&t.waiting, waiting[K]{key, now + d})
 		}
 	}
-	// Most timers are disarmed long before their time. Kept until then, those of a busy
-	// session would fill the memory.
+	// Most timers are disarmed long before their time and would fill the memory.
 	if len(t.waiting) > t.limit {
 		t.waiting = slices.DeleteFunc(t.waiting, func(w waiting[K]) bool {
 			_, armed := t.source.Duration(w.key)
@@ -70,7 +62,6 @@ func (t *Table[K]) Due(now time.Duration, leading bool) (due []K) {
 			heap.Pop(&t.waiting)
 			continue
 		}
-		// It stays here until the committed proposal disarms it.
 		due = append(due, first.key)
 		first.deadline = now + retryInterval
 		heap.Fix(&t.waiting, 0)

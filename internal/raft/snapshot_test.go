@@ -7,7 +7,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// configuration returns one with voters 1 to 3 and a learner whose address is the name.
 func configuration(name string) Configuration {
 	return Configuration{Members: []Member{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4, Address: name, Learner: true}}}
 }
@@ -23,8 +22,6 @@ func installMessage(term uint64, s Snapshot, offset int, data string, done bool)
 	}}
 }
 
-// deliver handles the outputs of a and b and passes their messages to each other until
-// both are quiet. It returns the last snapshot that b had to install.
 func deliver(a, b *Raft) (installed *Snapshot) {
 	for quiet := false; !quiet; {
 		quiet = true
@@ -80,7 +77,7 @@ func TestFollowerFarBehindGetsASnapshot(t *testing.T) {
 	}
 }
 
-// A member that went back to an old snapshot would forget entries it has acknowledged.
+// It would forget entries that it has acknowledged.
 func TestOldSnapshotIsNotInstalled(t *testing.T) {
 	r := New(newMember(1, 3, HardState{}).Options, State{HardState: HardState{CurrentTerm: 1}, Snapshot: snapshot(8, 1, "new")}, 0)
 	r.Step(0, installMessage(1, snapshot(5, 1, "old"), 0, "old", true))
@@ -152,8 +149,6 @@ func TestSnapshotHasTheConfigurationAtItsEnd(t *testing.T) {
 		t.Errorf("log starts after %d, want 3", r.Status().BaseIndex)
 	}
 
-	// After a restart the entries before the end of the snapshot are there again. Their
-	// configurations are older than the snapshot's.
 	s.Configuration = configuration("of the snapshot")
 	again := New(r.Options, State{Snapshot: s, Entries: []Entry{
 		command(1, 1, ""), {Index: 2, Term: 1, Kind: EntryConfiguration, Data: configuration("at 2").Encode()}, command(3, 1, "a"), command(4, 1, "b"),
@@ -163,7 +158,6 @@ func TestSnapshotHasTheConfigurationAtItsEnd(t *testing.T) {
 	}
 }
 
-// receiving returns a leader that has sent member 3 the first part, "abc", of a snapshot.
 func receiving(t *testing.T) *Raft {
 	t.Helper()
 	r := New(newMember(1, 3, HardState{}).Options, State{Snapshot: snapshot(8, 0, "abcdef")}, 0)
@@ -187,8 +181,7 @@ func partReply(offset, next int) Message {
 	return Message{From: 3, To: 1, Term: 1, Body: InstallSnapshotReply{LastIncludedIndex: 8, Offset: offset, NextOffset: next}}
 }
 
-// If each answer led to another part, every copy of a message would live on until the end of
-// the transfer, and a slow link would carry nothing but copies.
+// Otherwise every copy of a message would live on until the end of the transfer.
 func TestSecondAnswerSendsNoSecondPart(t *testing.T) {
 	r := receiving(t)
 	r.Step(r.now, partReply(0, 3))
@@ -223,7 +216,7 @@ func TestTransferStartsAgainAfterTheFollowerRestarts(t *testing.T) {
 	}
 }
 
-// Both snapshots begin at offset 0, but the position in one says nothing about the other.
+// Both begin at offset 0, but the position in one says nothing about the other.
 func TestAnswerAboutAnotherSnapshotIsIgnored(t *testing.T) {
 	r := receiving(t)
 	r.Step(r.now, Message{From: 3, To: 1, Term: 1, Body: InstallSnapshotReply{LastIncludedIndex: 7, NextOffset: 300}})
@@ -244,8 +237,7 @@ func TestInstalledSnapshotIsTheOneToSend(t *testing.T) {
 	}
 }
 
-// A late answer can lead back to entries that the log still has. If they get lost, only a
-// heartbeat repeats them, although a transfer had begun.
+// If those entries get lost, only a heartbeat repeats them.
 func TestHeartbeatCarriesEntriesIfTheLogHasThemAfterAll(t *testing.T) {
 	r := New(newMember(1, 3, HardState{}).Options, State{
 		Snapshot: snapshot(8, 0, "abcdef"), Entries: []Entry{command(5, 0, ""), command(6, 0, ""), command(7, 0, ""), command(8, 0, "")},

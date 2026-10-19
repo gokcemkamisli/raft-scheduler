@@ -6,8 +6,6 @@ import (
 	"slices"
 )
 
-// reach reports that the running member is in a situation and triggers the faults
-// that wait for it.
 func (w *world) reach(n *node, s Situation) {
 	if !slices.Contains(crashPoints, s) {
 		w.cover(s)
@@ -77,8 +75,6 @@ func (w *world) cut(n *node, f Fault, change int) {
 
 var errDisk = errors.New("input/output error")
 
-// beforeDisk decides whether a member crashes before a disk operation, or whether the
-// operation fails.
 func (w *world) beforeDisk(n *node, op diskOp, name string) error {
 	w.record(string(op), n, name)
 	switch {

@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// cluster delivers messages between members at once and in order.
 type cluster map[MemberID]*Raft
 
 func (c cluster) settle(now time.Duration) {
@@ -26,7 +25,6 @@ func (c cluster) settle(now time.Duration) {
 	}
 }
 
-// change makes a change and waits until it is committed.
 func (c cluster) change(t *testing.T, leader *Raft, change Change) {
 	t.Helper()
 	index, _, err := leader.ProposeChange(change)
@@ -163,8 +161,7 @@ func TestLearnerIsPromotedOnlyWhenItHasCaughtUp(t *testing.T) {
 	}
 }
 
-// A learner that has only the entry before its own could be needed for a quorum without
-// belonging to the cluster.
+// It could be needed for a quorum without belonging to the cluster.
 func TestLearnerNeedsTheEntryThatAddedIt(t *testing.T) {
 	r := leaderOfTerm1(t)
 	if _, _, err := r.ProposeChange(Change{Kind: AddLearner, ID: 4}); err != nil {
@@ -220,7 +217,6 @@ func TestWhoMayCampaign(t *testing.T) {
 		{"a learner", true, nil, 1, false},
 		{"while its removal is uncommitted", false, []Entry{command(2, 1, ""), without1}, 2, true},
 		{"after its removal is committed", false, []Entry{command(2, 1, ""), without1}, 3, false},
-		// After a restart it knows only the snapshot as committed, where it was a learner.
 		{"promoted, then removed", true, []Entry{configurationEntry(2, 1, Member{ID: 1}, Member{ID: 2}, Member{ID: 3}), without1}, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -237,7 +233,6 @@ func TestWhoMayCampaign(t *testing.T) {
 	}
 }
 
-// A member may not know yet that it is a voter, or that the candidate is one.
 func TestLearnerVotes(t *testing.T) {
 	r := empty(4)
 	r.Step(0, Message{From: 9, To: 4, Term: 1, Body: RequestVote{LastLogIndex: 1}})
@@ -282,8 +277,7 @@ func TestLearnersDoNotKeepALeaderInOffice(t *testing.T) {
 	}
 }
 
-// Member 3 has been promoted with its own vote, then member 1 died. Member 2 has not heard
-// of it, but without its vote there would be no leader again.
+// Member 1 died after it had promoted 3. Without the vote of 2 there would be no leader again.
 func TestVoteCountsForACandidateThatIsStillKnownAsLearner(t *testing.T) {
 	s := snapshot(1, 0, "")
 	s.Configuration = Configuration{Members: []Member{{ID: 1}, {ID: 2}, {ID: 3, Learner: true}}}

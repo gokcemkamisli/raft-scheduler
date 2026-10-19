@@ -22,8 +22,7 @@ const (
 	root   = "../.."
 )
 
-// pureImports lists the standard packages a pure package may import. If names are
-// given, it may use nothing else from that package.
+// pureImports lists what a pure package may import. If names are given, it may use only those.
 var pureImports = map[string][]string{
 	"bytes": nil, "cmp": nil, "container/heap": nil, "encoding/binary": nil, "errors": nil, "math": nil, "slices": nil, "strings": nil,
 	"fmt":          {"Errorf", "Sprintf"},
@@ -32,7 +31,6 @@ var pureImports = map[string][]string{
 	"time":         {"Duration", "Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour"},
 }
 
-// instead says what to do about a name that pureImports leaves out.
 var instead = map[string]string{
 	"fmt":          "return the text to the caller, who may print it",
 	"maps":         "use slices.Sorted(maps.Keys(m))",
@@ -72,7 +70,6 @@ func TestPackagesFollowTheDesign(t *testing.T) {
 	}
 }
 
-// readRules reads the package table of the design document.
 func readRules(t *testing.T) map[string]rule {
 	t.Helper()
 	text, err := os.ReadFile(filepath.Join(root, "docs/design.md"))
@@ -102,8 +99,7 @@ func readRules(t *testing.T) map[string]rule {
 	return rules
 }
 
-// sourceFiles returns the Go files of each package. Test files are left out: they may
-// use anything.
+// Test files are left out: they may use anything.
 func sourceFiles(t *testing.T) map[string][]string {
 	t.Helper()
 	files := map[string][]string{}

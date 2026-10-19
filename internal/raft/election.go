@@ -1,14 +1,11 @@
 package raft
 
-// hasLeader reports whether the member is the leader or heard from it within the
-// minimum election timeout.
 func (r *Raft) hasLeader() bool {
 	return r.role == Leader ||
 		r.leader != 0 && r.now < r.leaderContact+r.Timing.ElectionTimeout
 }
 
-// upToDate reports whether a log that ends with the given entry is at least as up
-// to date as this member's (§5.4.1).
+// upToDate is the check of §5.4.1.
 func (r *Raft) upToDate(lastLogIndex, lastLogTerm uint64) bool {
 	last := r.log.last()
 	return lastLogTerm > last.Term || lastLogTerm == last.Term && lastLogIndex >= last.Index

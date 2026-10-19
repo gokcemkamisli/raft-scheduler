@@ -13,7 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
-// log applies commands at growing indices and checks the scheduler after each of them.
+// log checks the scheduler after each command.
 type log struct {
 	*testing.T
 	*Scheduler
@@ -32,7 +32,7 @@ func small() Settings {
 	}
 }
 
-// do applies a command. An empty claim gives a Result without a status.
+// An empty claim gives a Result without a status.
 func (l *log) do(command []byte) Result {
 	l.Helper()
 	l.index++
@@ -57,8 +57,6 @@ func (l *log) want(command []byte, status Status) Result {
 	return r
 }
 
-// check compares what is kept up to date with each command with what follows from the
-// workflows, and the scheduler with one that is restored from its snapshot.
 func (l *log) check() {
 	l.Helper()
 	restored := New(Settings{})
@@ -70,8 +68,7 @@ func (l *log) check() {
 	if l.used > l.settings.TotalBytes {
 		l.Fatalf("index %d: %d bytes used of %d", l.index, l.used, l.settings.TotalBytes)
 	}
-	// The leader hears of each timer when it begins. A new leader asks for all at once and
-	// must get the same ones.
+	// A new leader asks for all timers at once and must get the same ones.
 	l.begun = l.TakeNew()
 	l.timers = slices.DeleteFunc(append(l.timers, l.begun...), func(timer Timer) bool {
 		_, armed := l.Duration(timer)
@@ -142,7 +139,6 @@ func TestClaimTakesTheTaskThatHasBeenReadyForLongest(t *testing.T) {
 	}
 }
 
-// Whatever ended the first lease, its worker comes too late.
 func TestOnlyTheActiveLeaseCounts(t *testing.T) {
 	for name, end := range map[string]func(l *log, r Result){
 		"expired":       func(l *log, r Result) { l.want(TimerFired(Timer{Kind: LeaseExpired, ID: r.Token}), OK) },
@@ -241,7 +237,6 @@ func TestResultThatIsTooLargeFailsTheTask(t *testing.T) {
 	}
 }
 
-// The space for all results is reserved at the start, so finished work never waits.
 func TestFullSchedulerStillAcceptsResults(t *testing.T) {
 	s := small()
 	s.TotalBytes = 2 * (workflowOverhead + taskOverhead + len("a") + len("payload") + 50)
@@ -366,8 +361,7 @@ func TestEveryWaitArmsATimer(t *testing.T) {
 	want(Timer{Kind: RetentionOver, ID: id})
 }
 
-// everyKind returns a command of each kind. They fit a workflow that is submitted at index 2
-// and claimed at index 3.
+// everyKind fits a workflow that is submitted at index 2 and claimed at index 3.
 func everyKind() [][]byte {
 	return [][]byte{
 		SubmitWorkflow([]TaskSpec{spec("a"), spec("b", 0)}), claim(), CompleteTask(3, true, []byte("x")), CompleteTask(3, false, nil),

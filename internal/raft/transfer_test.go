@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// threeMembers returns a settled cluster that member 1 leads.
 func threeMembers(t *testing.T) cluster {
 	t.Helper()
 	c := cluster{}
@@ -20,8 +19,7 @@ func threeMembers(t *testing.T) cluster {
 	return c
 }
 
-// The followers have heard from the leader just now, so an ordinary candidate would be
-// refused.
+// The followers have just heard from the leader and would refuse an ordinary candidate.
 func TestLeadershipIsTransferredWithoutWaiting(t *testing.T) {
 	c := threeMembers(t)
 	index, _ := propose(t, c[1], "before")

@@ -5,21 +5,17 @@ import (
 	"time"
 )
 
-// ErrNoSuccessor means that no other voter has answered recently.
 var ErrNoSuccessor = errors.New("no other voter answers")
 
-// successor is the voter that a leader hands its leadership to. It stays a member, because
-// the leader refuses changes meanwhile. TimeoutNow is sent once. If it is lost, Tick ends
-// the transfer at the deadline.
+// successor gets TimeoutNow once. If it is lost, Tick ends the transfer at the deadline.
 type successor struct {
 	id       MemberID // 0 if there is none
 	deadline time.Duration
 	told     bool
 }
 
-// TransferLeadership makes the voter with the longest log the next leader (thesis §3.10).
-// This member refuses proposals and changes with ErrNotLeader until it is deposed. If that
-// has not happened within an election timeout, it goes on as before. The error is ErrNotLeader, ErrNoSuccessor or nil.
+// TransferLeadership chooses the voter with the longest log (thesis §3.10). Until it is
+// deposed, or an election timeout has passed, the member refuses proposals and changes.
 func (r *Raft) TransferLeadership() error {
 	if r.role != Leader {
 		return ErrNotLeader
@@ -43,8 +39,7 @@ func (r *Raft) TransferLeadership() error {
 	return nil
 }
 
-// tellSuccessor lets the successor campaign once it has the whole log. Without the last
-// entries it could not win.
+// tellSuccessor waits until the successor has the whole log, or it could not win.
 func (r *Raft) tellSuccessor() {
 	s := &r.successor
 	if s.id != 0 && !s.told && r.followers[s.id].matchIndex == r.log.last().Index {

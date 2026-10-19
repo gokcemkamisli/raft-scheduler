@@ -12,15 +12,12 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
 
-// twoBatches returns a file with two batches, the second one of two pages, and the
-// size of the first.
 func twoBatches() (file []byte, first int) {
 	a := encodeBatch(1, []byte("first"))
 	return append(a, encodeBatch(2, bytes.Repeat([]byte{7}, 5000))...), len(a)
 }
 
-// A crash leaves each sector of the last batch written or empty, in any
-// combination. Every combination must recover to the batch before it.
+// A crash leaves each sector of the last batch written or empty, in any combination.
 func TestEveryTornLastBatchIsDiscarded(t *testing.T) {
 	file, first := twoBatches()
 	n := (len(file) - first) / sectorSize
@@ -61,8 +58,7 @@ func TestDamageIsNotMistakenForATornBatch(t *testing.T) {
 	}
 }
 
-// A batch with a lost sector and something behind it was synced, so the loss is damage,
-// even if the later batch is empty.
+// The batch with the lost sector was synced, even if the later one is empty.
 func TestLostSectorBeforeALaterBatchIsDamage(t *testing.T) {
 	file := encodeBatch(1, []byte("x"))
 	clear(file[:sectorSize])
@@ -75,9 +71,7 @@ func TestLostSectorBeforeALaterBatchIsDamage(t *testing.T) {
 	}
 }
 
-// FuzzDecodeBatches changes a valid file, because random bytes never get past the
-// checksums. Whatever happens to the file, a batch that is returned must be the
-// original one.
+// Random bytes never get past the checksums, so the fuzzer changes a valid file.
 func FuzzDecodeBatches(f *testing.F) {
 	f.Add([]byte("first"), []byte("second"), uint32(600), byte(1), uint32(0), uint32(9000))
 	f.Add([]byte{}, []byte("x"), uint32(0), byte(0), uint32(4096), uint32(4097))

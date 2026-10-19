@@ -6,10 +6,10 @@ Runs: 40
 Caught by: each message is backed by durable state
 
 diff --git a/internal/raft/replication.go b/internal/raft/replication.go
-index 2847bfc..030a684 100644
+index 98292a5..b46f93c 100644
 --- a/internal/raft/replication.go
 +++ b/internal/raft/replication.go
-@@ -158,7 +158,7 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
+@@ -169,7 +169,7 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
  	r.appendMissing(b.Entries)
  	verified := b.PrevLogIndex + uint64(len(b.Entries))
  	r.commitIndex = max(r.commitIndex, min(b.LeaderCommit, verified))
@@ -17,4 +17,4 @@ index 2847bfc..030a684 100644
 +	r.out.Appends = append(r.out.Appends, Message{From: r.ID, To: m.From, Term: m.Term, Body: AppendEntriesReply{Success: true, MatchIndex: verified, PrevLogIndex: b.PrevLogIndex, Round: b.Round}})
  }
  
- // appendMissing adds the entries the log does not have. Only an entry that
+ // appendMissing removes entries only on a conflict: a delayed duplicate must not (§5.3).

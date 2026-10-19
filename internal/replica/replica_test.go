@@ -12,7 +12,6 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
-// recorder notes the order of everything a replica does.
 type recorder struct {
 	store.FS
 	events []string
@@ -87,7 +86,6 @@ func endTurn(t *testing.T, r *Replica, now time.Duration) {
 	}
 }
 
-// lead makes the replica the leader of term 1 at 2 s.
 func lead(t *testing.T, r *Replica) {
 	t.Helper()
 	const now = 2 * time.Second
@@ -155,8 +153,8 @@ func TestDeposedLeaderAnswersOpenProposals(t *testing.T) {
 	}
 }
 
-// Another command can be committed at the index of a proposal in the very turn in
-// which the leader is deposed. The proposal must not get that command's result.
+// Another command can be committed at the same index in the very turn in which the leader is
+// deposed.
 func TestDeposedLeaderDoesNotConfirmAnotherCommand(t *testing.T) {
 	r, rec := newReplica(t)
 	lead(t, r)
@@ -198,7 +196,6 @@ func TestReadIsAnsweredAfterEverythingBeforeItIsApplied(t *testing.T) {
 	}
 }
 
-// One message can commit an entry and prove the leadership for a read.
 func TestCommittedEntriesAreAppliedBeforeReadsOfTheSameTurn(t *testing.T) {
 	r, rec := newReplica(t)
 	lead(t, r)
@@ -233,8 +230,7 @@ func TestReadsWithoutLeadershipAreRefused(t *testing.T) {
 	}
 }
 
-// The entries continue the snapshot, so they are acknowledged in the same turn. They must
-// be on the disk then.
+// They are acknowledged in the same turn, so they must be on the disk.
 func TestEntriesRightBehindASnapshotAreStored(t *testing.T) {
 	r, rec := newReplica(t)
 	c := raft.Configuration{Members: []raft.Member{{ID: 1}, {ID: 2}, {ID: 3}}}

@@ -18,7 +18,6 @@ type stored struct {
 	log       []raft.Entry
 }
 
-// history knows what a crash may leave of what a script has stored.
 type history struct {
 	possible []stored          // the last completed step first, then the one in progress
 	states   map[uint64]string // of the snapshots that may be the current one
@@ -44,8 +43,8 @@ func openOrCreate(d *disk) (*store.Store, store.Recovered, error) {
 	return store.Open(d, tiny)
 }
 
-// script uses everything the store can do: new segments, replaced entries, and saves
-// that are abandoned, interrupted by appends, and complete.
+// script uses new segments, replaced entries, and saves that are abandoned, interrupted and
+// complete.
 func script(d *disk, h *history) error {
 	s, _, err := openOrCreate(d)
 	if err != nil {
@@ -96,7 +95,6 @@ func script(d *disk, h *history) error {
 	if err := write(5, 10, 1); err != nil {
 		return err
 	}
-	// The leader has compacted its log, and this one ends too early.
 	h.states[20] = "state at 20"
 	installed := raft.Snapshot{LastIncludedIndex: 20, LastIncludedTerm: 6, Configuration: genesis().Configuration, State: []byte(h.states[20])}
 	if err := save(9, 9); err != nil { // The installation abandons this save.
@@ -117,8 +115,7 @@ func script(d *disk, h *history) error {
 	return nil
 }
 
-// crashBefore runs code and stops it before operation n. It reports whether the code
-// got that far.
+// crashBefore reports whether the code got as far as operation n.
 func crashBefore(d *disk, n int, code func() error) (crashed bool, err error) {
 	d.before = func(diskOp, string) error {
 		if n--; n < 0 {
@@ -144,7 +141,6 @@ func (h *history) check(r store.Recovered) error {
 		return fmt.Errorf("state at %d = %q, want %q", last, r.Snapshot.State, want)
 	}
 	for _, p := range h.possible {
-		// The log that belongs to the snapshot, from the first recovered entry on.
 		first := last + 1
 		if len(r.Entries) > 0 {
 			first = r.Entries[0].Index
@@ -157,8 +153,7 @@ func (h *history) check(r store.Recovered) error {
 	return fmt.Errorf("recovered a snapshot at %d, %+v and %v, want one of %+v", last, r.HardState, r.Entries, h.possible)
 }
 
-// After a failed operation nobody knows what is on the disk. Going on could give a file its
-// final name although a step before that has failed.
+// Going on could give a file its final name although a step before that has failed.
 func TestStoreDoesNothingAfterAFailedOperation(t *testing.T) {
 	failed := errors.New("failed")
 	for k := 0; ; k++ {
@@ -185,8 +180,8 @@ func TestStoreDoesNothingAfterAFailedOperation(t *testing.T) {
 	}
 }
 
-// After a failed operation the page cache may hold what the disk does not. A member that
-// restarts from it and goes on must not depend on that when the power fails.
+// The page cache may hold what the disk does not, and a restarted member must not depend on
+// that.
 func TestStoreSurvivesAFailedOperationAndALaterPowerLoss(t *testing.T) {
 	for seed := range uint64(20) {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
@@ -201,8 +196,7 @@ func TestStoreSurvivesAFailedOperationAndALaterPowerLoss(t *testing.T) {
 	}
 }
 
-// failThenLosePower lets operation k of the script fail. It reports whether the script got
-// that far.
+// failThenLosePower reports whether the script got as far as operation k.
 func failThenLosePower(k int, seed uint64) (reached bool, err error) {
 	d := newTestDisk()
 	d.rand = random(seed, forFailedSyncs, uint64(k), 0)
@@ -244,8 +238,6 @@ func failThenLosePower(k int, seed uint64) (reached bool, err error) {
 	return true, nil
 }
 
-// A crash before every operation of the script, and another one before every operation
-// of the recovery from it, must leave the last completed step or the one in progress.
 func TestStoreSurvivesACrashAtEveryOperation(t *testing.T) {
 	for _, powerLoss := range []bool{false, true} {
 		for seed := range uint64(6) {
@@ -268,8 +260,7 @@ func TestStoreSurvivesACrashAtEveryOperation(t *testing.T) {
 	}
 }
 
-// crashTwice stops the script before one operation and the recovery before another. It
-// reports whether each got that far.
+// crashTwice reports whether the script and the recovery got that far.
 func crashTwice(first, second int, seed uint64, powerLoss bool) (inScript, inRecovery bool, err error) {
 	d := newTestDisk()
 	h := &history{possible: []stored{{}}, states: map[uint64]string{1: "genesis"}}

@@ -12,7 +12,7 @@ import (
 
 func small() Settings { return Settings{Clients: 2, Workers: 1, Timeout: time.Minute} }
 
-// journal is a service that remembers all its commands. The command "none" finds nothing.
+// journal remembers its commands. The command "none" finds nothing.
 type journal struct{ commands []byte }
 
 func (j *journal) Apply(index uint64, command []byte) []byte {
@@ -25,7 +25,6 @@ func (j *journal) Apply(index uint64, command []byte) []byte {
 func (j *journal) Snapshot() []byte     { return slices.Clone(j.commands) }
 func (j *journal) Restore(state []byte) { j.commands = slices.Clone(state) }
 
-// step is a request with the answer it must get.
 type step struct {
 	index   uint64
 	request []byte
@@ -123,7 +122,6 @@ func TestCommandRunsOnce(t *testing.T) {
 		}, ""},
 	}
 	for _, tt := range tests {
-		// A restart from a snapshot between any two steps must not make a difference.
 		for restart := range len(tt.steps) + 1 {
 			t.Run(fmt.Sprintf("%s/restart after %d", tt.name, restart), func(t *testing.T) {
 				j := &journal{}

@@ -9,8 +9,7 @@ import (
 
 const operatorInterval = 200 * time.Millisecond
 
-// operator replaces members one by one until every spare one has joined. It takes each step
-// from the configuration of whoever leads. So it can ask two leaders at the same time for
+// operator replaces members one by one. It asks whoever leads, so it can ask two leaders for
 // different changes.
 type operator struct {
 	turns  uint64
@@ -26,8 +25,8 @@ func (w *world) runOperator() {
 		}
 		r := random(w.plan.Seed, forOperator, w.operator.turns, uint64(n.id))
 		n.inbox = append(n.inbox, func() {
-			// Each new leader measures all timers from the start. So transfers have to stop at
-			// some point, or no session and no lease would ever expire.
+			// Each new leader measures all timers from the start, so without an end no lease
+			// would ever expire.
 			if w.now < w.plan.FaultsEnd && r.IntN(10) == 0 {
 				if err := n.replica.TransferLeadership(); err == nil {
 					w.cover(TransferBegun)
@@ -52,8 +51,7 @@ func (w *world) runOperator() {
 	}
 }
 
-// nextChange returns false if the cluster has the members it should have. If there is one
-// too many, a dead one has to go first, else the one that the number selects.
+// nextChange removes a dead member first if there is one too many.
 func (w *world) nextChange(c raft.Configuration, number int) (raft.Change, bool) {
 	for _, m := range c.Members {
 		w.operator.newest = max(w.operator.newest, m.ID)

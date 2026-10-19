@@ -5,23 +5,18 @@ import (
 	"time"
 )
 
-// TimerKind says what a timer is for.
 type TimerKind byte
 
 const (
-	// LeaseExpired ends an attempt whose worker has not renewed its lease.
 	LeaseExpired TimerKind = iota + 1
-	// AttemptExpired ends an attempt that takes too long, although it is renewed.
+	// AttemptExpired ends an attempt that takes too long, although its lease is renewed.
 	AttemptExpired
-	// BackoffOver makes a task ready for its next attempt.
 	BackoffOver
-	// RetentionOver removes a finished workflow.
 	RetentionOver
 )
 
-// Timer names something that waits for time, exactly as it was when the wait began. If it
-// has changed since, such as a lease that was renewed, the name no longer fits, and a timer
-// that fires late does nothing.
+// Timer names a wait exactly as it was when it began. After a change, such as a renewal, the
+// name no longer fits, and a late timer does nothing.
 type Timer struct {
 	Kind    TimerKind
 	ID      uint64 // the token of a lease, or a workflow
@@ -29,7 +24,6 @@ type Timer struct {
 	Version uint64 // the renewals of a lease, or the attempts of a task
 }
 
-// Duration returns how long an armed timer takes, or false if it is not armed.
 func (s *Scheduler) Duration(t Timer) (time.Duration, bool) {
 	switch t.Kind {
 	case LeaseExpired:
@@ -62,8 +56,6 @@ func (s Settings) backoff(attempts int) time.Duration {
 	return min(d, s.MaxBackoff)
 }
 
-// fire applies a timer. Whatever the leader has measured, only one that is still armed has
-// an effect.
 func (s *Scheduler) fire(index uint64, t Timer) Result {
 	if _, armed := s.Duration(t); !armed {
 		return Result{Status: NotFound}
@@ -85,14 +77,13 @@ func (s *Scheduler) fire(index uint64, t Timer) Result {
 
 func (s *Scheduler) arm(timers ...Timer) { s.newTimers = append(s.newTimers, timers...) }
 
-// TakeNew returns the timers that were armed since the last call. Some may no longer be.
+// TakeNew returns the timers armed since the last call. Some may no longer be.
 func (s *Scheduler) TakeNew() []Timer {
 	timers := s.newTimers
 	s.newTimers = nil
 	return timers
 }
 
-// Armed returns every armed timer.
 func (s *Scheduler) Armed() (timers []Timer) {
 	for _, w := range s.sortedWorkflows() {
 		if w.State != WorkflowRunning {

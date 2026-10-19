@@ -45,8 +45,6 @@ func newTestDisk() *disk {
 	return d
 }
 
-// The simulated disk must be able to lose everything that was not synced, and must
-// never lose anything that was.
 func TestPowerLossOnlyTakesWhatIsNotSynced(t *testing.T) {
 	sector := func(b byte) []byte { return bytes.Repeat([]byte{b}, sectorSize) }
 	seen := map[string]bool{}

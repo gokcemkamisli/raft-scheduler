@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// mustRead begins a read and hands out the messages that it causes.
 func mustRead(t *testing.T, r *Raft) (ReadID, []Message) {
 	t.Helper()
 	id, err := r.Read()
@@ -19,7 +18,6 @@ func mustRead(t *testing.T, r *Raft) (ReadID, []Message) {
 	return id, append(out.Appends, out.Messages...)
 }
 
-// confirmed handles the outputs of r and returns the reads that may be answered.
 func confirmed(r *Raft) (ids []ReadID) {
 	for out, ok := r.Output(); ok; out, ok = r.Output() {
 		if out.MustPersist {
@@ -30,7 +28,6 @@ func confirmed(r *Raft) (ids []ReadID) {
 	return ids
 }
 
-// leaderOfTerm1 has committed its no-op at index 2.
 func leaderOfTerm1(t *testing.T) *Raft {
 	t.Helper()
 	r := newMember(1, 3, HardState{})
@@ -49,7 +46,7 @@ func success(matchIndex, round uint64) Message {
 	}}
 }
 
-// The answer to an older round may have been sent before another member was elected.
+// It may have been sent before another member was elected.
 func TestAnswerToAnOlderRoundConfirmsNoRead(t *testing.T) {
 	r := leaderOfTerm1(t)
 	first, _ := mustRead(t, r)

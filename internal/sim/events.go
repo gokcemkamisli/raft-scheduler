@@ -12,7 +12,6 @@ type event struct {
 	do  func()
 }
 
-// eventQueue is a heap ordered by time, then by age.
 type eventQueue []event
 
 func (q eventQueue) Len() int { return len(q) }

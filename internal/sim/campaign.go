@@ -5,22 +5,17 @@ import (
 	"sync"
 )
 
-// Campaign is the outcome of many runs.
 type Campaign struct {
 	Runs     int
 	Coverage map[Situation]int
-	// Failures holds the plans that violated a check, in the order of their seeds.
 	Failures []Failure
 }
 
-// Failure is a plan with the violation it causes.
 type Failure struct {
 	Plan      Plan
 	Violation *Violation
 }
 
-// RunCampaign runs seeds 1 to runs with the profiles in turn. A run depends only on
-// its own profile and seed, never on the others.
 func RunCampaign(profiles []string, runs int) (Campaign, error) {
 	plans := make([]Plan, runs)
 	for i := range plans {
@@ -60,8 +55,7 @@ func RunCampaign(profiles []string, runs int) (Campaign, error) {
 	return c, nil
 }
 
-// Shrink returns a plan with fewer faults that violates the same check. It removes
-// ever smaller groups of faults (delta debugging), then the background noise.
+// Shrink removes ever smaller groups of faults (delta debugging), then the background noise.
 func Shrink(p Plan, check string) Plan {
 	fails := func(p Plan) bool {
 		v := Run(p, nil).Violation

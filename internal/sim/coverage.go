@@ -1,10 +1,8 @@
 package sim
 
-// Situation is something a run should get into. The faults of a plan can wait for
-// one, and a campaign counts how often each occurs.
 type Situation string
 
-// Crash points. A run counts one only if a member crashes there.
+// These count only if a member crashes there.
 const (
 	AppendSentNotSynced  Situation = "leader has sent entries it has not synced"
 	HalfWritten          Situation = "batch written in part"
@@ -28,7 +26,6 @@ var crashPoints = []Situation{AppendSentNotSynced, HalfWritten, WrittenNotSynced
 	SaveNotSynced, SaveNotRenamed, InstallNotSynced, InstallNotRenamed, SnapshotNotDurable, SegmentNotRemoved,
 	CopyNotSynced, CopyNotRenamed, CopyNotDurable}
 
-// Situations that count whenever they occur.
 const (
 	LeaderElected       Situation = "a leader is elected, no old entry is on a minority"
 	LeaderAtRisk        Situation = "a leader is elected with an old entry on a minority"
@@ -82,7 +79,6 @@ const (
 	WorkflowRemoved            Situation = "a finished workflow is removed"
 )
 
-// Situations returns every situation a campaign must reach.
 func Situations() []Situation {
 	return append([]Situation{
 		LeaderElected, LeaderAtRisk, TornBatch, OldTermOnMajority, OldTermOverwritten, ConflictOverwritten, TwoLeaders,

@@ -11,12 +11,9 @@ import (
 
 const (
 	electionTimeout = time.Second
-	// longSilence is longer than any election timeout.
-	longSilence = 2 * electionTimeout
+	longSilence     = 2 * electionTimeout
 )
 
-// newMember returns a member of a cluster with voters 1 to n. Its log starts
-// after a snapshot at index 1.
 func newMember(id MemberID, n int, hs HardState, entries ...Entry) *Raft {
 	var c Configuration
 	for i := range n {
@@ -31,7 +28,6 @@ func newMember(id MemberID, n int, hs HardState, entries ...Entry) *Raft {
 	}, State{HardState: hs, Snapshot: Snapshot{LastIncludedIndex: 1, Configuration: c}, Entries: entries}, 0)
 }
 
-// drain handles every output and returns the messages in the order they left.
 func drain(r *Raft) (sent []Message, committed []Entry) {
 	for {
 		out, ok := r.Output()
@@ -47,7 +43,6 @@ func drain(r *Raft) (sent []Message, committed []Entry) {
 	}
 }
 
-// elect makes r the leader of the next term with a vote from member 2.
 func elect(t *testing.T, r *Raft) {
 	t.Helper()
 	now := r.now + longSilence
@@ -62,7 +57,6 @@ func elect(t *testing.T, r *Raft) {
 	drain(r)
 }
 
-// propose appends a command to the log of a leader.
 func propose(t *testing.T, r *Raft, command string) (index, term uint64) {
 	t.Helper()
 	index, term, err := r.Propose([]byte(command))
@@ -211,7 +205,6 @@ func TestLeaderWithoutQuorumStepsDown(t *testing.T) {
 	r := newMember(1, 3, HardState{})
 	elect(t, r)
 	start := r.now
-	// A follower that rejects entries follows this leader too.
 	r.Step(start+electionTimeout/2, Message{From: 3, To: 1, Term: 1, Body: AppendEntriesReply{PrevLogIndex: 2, ConflictIndex: 2}})
 	r.Tick(start + electionTimeout)
 	if r.role != Leader {
@@ -241,8 +234,6 @@ func TestReplyOfAnOldTermCountsForNothing(t *testing.T) {
 	}
 }
 
-// A member waits a full timeout after it has helped a candidate or heard from a
-// leader, even from one whose entries do not fit yet.
 func TestElectionTimerStartsAgain(t *testing.T) {
 	for _, body := range []Body{RequestVote{LastLogIndex: 1}, AppendEntries{PrevLogIndex: 7, PrevLogTerm: 1}} {
 		r := newMember(1, 3, HardState{})
@@ -392,8 +383,7 @@ func TestFollowerConvergesToTheLeadersLog(t *testing.T) {
 	}
 }
 
-// The refusal of an old message can arrive after its receiver was elected in the very
-// term that the refusal carries. It must not look like a conflict in the log.
+// The refusal can arrive after its receiver was elected in the very term that it carries.
 func TestLateRefusalDoesNotMoveTheNewLeader(t *testing.T) {
 	other := newMember(3, 3, HardState{CurrentTerm: 1})
 	other.Step(0, Message{From: 1, To: 3, Term: 0, Body: AppendEntries{PrevLogIndex: 1}})
@@ -435,8 +425,7 @@ func TestQuorumIgnoresLearners(t *testing.T) {
 	}
 }
 
-// The follower refuses all three entries that the leader sends at once. Its first answer
-// tells where to go on. The others know less and must not undo that.
+// The first answer tells where to go on. The others know less and must not undo that.
 func TestRejectionsThatArriveTogetherMoveTheLeaderBack(t *testing.T) {
 	leader := newMember(1, 2, HardState{CurrentTerm: 2}, command(2, 2, "a"), command(3, 2, "b"), command(4, 2, "c"), command(5, 2, "d"))
 	leader.MaxAppendBytes = 0 // One entry per message.

@@ -7,7 +7,6 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
 
-// record writes one line of the trace.
 func (w *world) record(kind string, n *node, data any) {
 	if w.trace == nil {
 		return

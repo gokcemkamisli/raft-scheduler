@@ -7,34 +7,26 @@ import (
 	"time"
 )
 
-// ErrNotLeader means that this member does not lead the cluster, or is handing over the
-// leadership. It has done nothing.
+// ErrNotLeader means that nothing was done, because the member does not lead or hands over the
+// leadership.
 var ErrNotLeader = errors.New("not the leader")
 
-// Options configure a member.
 type Options struct {
 	ID     MemberID
 	Timing Timing
-	// MaxAppendBytes bounds the entries in one AppendEntries. One entry is always
-	// sent, however large it is.
+	// MaxAppendBytes bounds one AppendEntries, but one entry is always sent.
 	MaxAppendBytes int
-	// ChunkBytes is the part of a snapshot in one InstallSnapshot.
-	ChunkBytes int
-	// Rand draws election timeouts.
-	Rand *rand.Rand
+	ChunkBytes     int
+	Rand           *rand.Rand
 }
 
-// Raft is one member. Its methods must not be called concurrently.
 type Raft struct {
 	Options
 
-	// Persistent state (Figure 2).
 	hardState HardState
 	log       *raftLog
 	snapshot  Snapshot
 
-	// Volatile state (Figure 2). lastApplied is the last entry handed out for
-	// application. Neither index ever decreases.
 	commitIndex uint64
 	lastApplied uint64
 
@@ -55,13 +47,12 @@ type Raft struct {
 	termStart         uint64 // index of the no-op
 	successor         successor
 
-	// round grows with every group of reads and never starts again.
+	// round never starts again, or an old answer could confirm a new read.
 	round, roundSent uint64
 	lastID           ReadID
 	reads            []read // oldest first
 
-	// handedOut is what the last Output asked to persist, durable what is known
-	// to be on disk.
+	// handedOut is what the last Output asked to persist, durable what is known to be on disk.
 	handedOut, durable durableState
 
 	out Output
@@ -72,8 +63,6 @@ type durableState struct {
 	lastIndex uint64
 }
 
-// New returns a member that continues from the state recovered from its disk. All
-// of that state must be durable.
 func New(o Options, s State, now time.Duration) *Raft {
 	r := &Raft{
 		Options:     o,
@@ -90,7 +79,6 @@ func New(o Options, s State, now time.Duration) *Raft {
 	return r
 }
 
-// Status returns the volatile state.
 func (r *Raft) Status() Status {
 	s := Status{
 		Role:        r.role,
@@ -106,23 +94,19 @@ func (r *Raft) Status() Status {
 	return s
 }
 
-// Entry returns the log entry at index, if the log still holds it.
 func (r *Raft) Entry(index uint64) (Entry, bool) { return r.log.at(index) }
 
-// Configuration returns the latest configuration in the log.
 func (r *Raft) Configuration() Configuration { return r.log.configuration() }
 
-// NextSnapshot describes a snapshot at the last applied entry, without its state. base
-// is where the log may start once the snapshot is durable, with the given number of
-// entries kept before its end.
+// NextSnapshot returns a snapshot without its state, and where the log may start once it is
+// durable.
 func (r *Raft) NextSnapshot(keep uint64) (s Snapshot, base uint64) {
 	last, _ := r.log.at(r.lastApplied)
 	s = Snapshot{LastIncludedIndex: last.Index, LastIncludedTerm: last.Term, Configuration: r.log.configurationAt(last.Index)}
 	return s, max(r.log.base(), last.Index-min(last.Index, keep))
 }
 
-// Compact tells the member that the snapshot s is durable, so that it can forget the
-// entries up to base. A leader keeps those that its followers still need.
+// Compact must be called only when s is durable. A leader keeps what its followers still need.
 func (r *Raft) Compact(s Snapshot, base uint64) {
 	r.snapshot = s
 	if r.role == Leader {
@@ -131,9 +115,8 @@ func (r *Raft) Compact(s Snapshot, base uint64) {
 	r.log.compact(max(base, r.log.base()))
 }
 
-// Propose appends a command to the leader's log and returns its position. The
-// command is chosen once an entry with this index and term is committed. The error is
-// ErrNotLeader or nil.
+// Propose returns a position. The command is chosen if an entry with this index and term
+// commits.
 func (r *Raft) Propose(command []byte) (index, term uint64, err error) {
 	if r.role != Leader || r.successor.id != 0 {
 		return 0, 0, ErrNotLeader
@@ -142,7 +125,6 @@ func (r *Raft) Propose(command []byte) (index, term uint64, err error) {
 	return e.Index, e.Term, nil
 }
 
-// Output returns what has to be done now, or false if there is nothing.
 func (r *Raft) Output() (Output, bool) {
 	if r.role == Leader {
 		r.sendRound()
@@ -170,8 +152,8 @@ func (r *Raft) Output() (Output, bool) {
 	return out, out.MustPersist || len(out.Appends)+len(out.Messages)+len(out.Committed)+len(out.Reads) > 0
 }
 
-// Persisted reports that everything the last Output asked to persist is durable.
-// Only now does the member count its own vote and its own copy of an entry.
+// Persisted reports that all of the last Output is durable. Only now do the own vote and the
+// own copies of entries count.
 func (r *Raft) Persisted() {
 	r.durable = r.handedOut
 	switch {
@@ -182,8 +164,8 @@ func (r *Raft) Persisted() {
 	}
 }
 
-// Tick tells the member the current time. It must be called at least a few times
-// per heartbeat interval, after the messages that have already arrived.
+// Tick must be called a few times per heartbeat interval, after the messages that have
+// arrived.
 func (r *Raft) Tick(now time.Duration) {
 	r.now = now
 	if now >= r.successor.deadline {
@@ -191,7 +173,7 @@ func (r *Raft) Tick(now time.Duration) {
 	}
 	switch {
 	case r.role == Leader && !r.log.configuration().HasQuorum(r.heardRecently):
-		// Check-quorum (thesis §6.2): a leader that cannot commit makes way.
+		// Check-quorum (thesis §6.2).
 		r.becomeFollower(r.hardState.CurrentTerm, 0)
 	case r.role == Leader && now >= r.heartbeatDeadline:
 		r.sendHeartbeats()
@@ -200,7 +182,6 @@ func (r *Raft) Tick(now time.Duration) {
 	}
 }
 
-// Step processes a message that arrived at the given time.
 func (r *Raft) Step(now time.Duration, m Message) {
 	if m.To != r.ID {
 		return
@@ -238,8 +219,7 @@ func (r *Raft) Step(now time.Duration, m Message) {
 		}
 	case TimeoutNow:
 		if current && r.mayCampaign() {
-			// The others would refuse a pre-vote while they have a leader. A late or
-			// repeated message costs an election, but no safety.
+			// The others would refuse a pre-vote while they have a leader.
 			r.startElection(true)
 		}
 	case StaleTerm: // Only its term matters.
@@ -248,10 +228,8 @@ func (r *Raft) Step(now time.Duration, m Message) {
 	}
 }
 
-// ignoresTermOf reports whether a message with a higher term leaves the current
-// term alone: a pre-vote is only a question, a granted pre-vote only repeats it,
-// and a member that hears from a leader does not let a candidate disturb it
-// (thesis §4.2.3).
+// ignoresTermOf: a pre-vote is only a question, and a member that hears from a leader does not
+// let a candidate disturb it (thesis §4.2.3).
 func (r *Raft) ignoresTermOf(m Message) bool {
 	switch b := m.Body.(type) {
 	case PreVote:

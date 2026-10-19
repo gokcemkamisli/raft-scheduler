@@ -18,7 +18,6 @@ func parse(t *testing.T, source string) (*token.FileSet, []*ast.File) {
 	return fset, []*ast.File{f}
 }
 
-// Every rule for pure packages has an example that must fail.
 func TestImpureCodeIsRejected(t *testing.T) {
 	for _, tc := range []struct{ name, source, want string }{
 		{"network", `import _ "net"`, "must not import net"},

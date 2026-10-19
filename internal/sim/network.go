@@ -9,7 +9,6 @@ import (
 
 type link struct{ from, to int }
 
-// transport is the replica.Transport of one member.
 type transport struct {
 	w *world
 	n *node
@@ -61,7 +60,6 @@ func (t transport) Send(m raft.Message) {
 	}
 }
 
-// travel returns after which times the copies of something sent now arrive.
 func (w *world) travel(fate *rand.Rand) (delays []time.Duration) {
 	delay := between(fate, 0, w.plan.MaxDelay)
 	if w.plan.Steady {
@@ -81,8 +79,7 @@ func (w *world) travel(fate *rand.Rand) (delays []time.Duration) {
 	return append(delays, delay)
 }
 
-// deliver hands over a message after a delay. A link that is cut by then loses what
-// is on its way, as a broken connection does.
+// deliver drops what is on its way over a link that has been cut, as a broken connection does.
 func (w *world) deliver(m raft.Message, delay time.Duration) {
 	w.after(delay, func() {
 		to := w.nodes[m.To-1]

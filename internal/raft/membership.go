@@ -6,48 +6,37 @@ import (
 )
 
 var (
-	// ErrNotReady means that a change of the members has to wait: for an earlier change, for
-	// the first commit of a new leader, for a learner that is behind, or for voters that do
-	// not answer.
-	ErrNotReady = errors.New("not ready for this change of the members, try again later")
-	// ErrImpossibleChange means that the change does not fit the current members.
+	// ErrNotReady means that the change has to wait: for an earlier one, for a commit of the
+	// new leader, for a learner that is behind, or for voters that do not answer.
+	ErrNotReady         = errors.New("not ready for this change of the members, try again later")
 	ErrImpossibleChange = errors.New("the change does not fit the current members")
 )
 
-// maxPromotionLag is how many entries a learner may lack when it becomes a voter. A quorum
-// may depend on it from then on.
+// maxPromotionLag bounds what a new voter may lack, because a quorum may depend on it at once.
 const maxPromotionLag = 100
 
-// ChangeKind is what a Change does.
 type ChangeKind uint8
 
 const (
-	// AddLearner adds a member that receives the log but does not vote.
 	AddLearner ChangeKind = iota + 1
-	// Promote makes a learner a voter.
 	Promote
-	// Remove removes a voter or a learner.
 	Remove
 )
 
-// Change is one step to another configuration. It affects at most one voter, so any
-// quorums before and after it have a member in common (thesis §4.1).
+// Change affects at most one voter, so quorums before and after it overlap (thesis §4.1).
 type Change struct {
 	Kind    ChangeKind
 	ID      MemberID
 	Address string // for AddLearner
 }
 
-// ProposeChange appends the configuration after a change to the leader's log and returns
-// its position. It takes effect at once, but may be lost until it is committed. The error
-// is ErrNotLeader, ErrNotReady, ErrImpossibleChange or nil.
+// ProposeChange takes effect at once, but may be lost until it is committed.
 func (r *Raft) ProposeChange(c Change) (index, term uint64, err error) {
 	if r.role != Leader || r.successor.id != 0 {
 		return 0, 0, ErrNotLeader
 	}
-	// Two leaders must not go on from the same configuration with different changes, or
-	// both could find a quorum. So the last change has to be committed, and an entry of
-	// this term too: it proves that no change of an earlier leader is still to come.
+	// Two leaders must not change the same configuration in different ways. An entry of this
+	// term proves that no change of an earlier leader is still to come.
 	if r.log.configurationIndex() > r.commitIndex || r.commitIndex < r.termStart {
 		return 0, 0, ErrNotReady
 	}
@@ -60,7 +49,6 @@ func (r *Raft) ProposeChange(c Change) (index, term uint64, err error) {
 	return e.Index, e.Term, nil
 }
 
-// after returns the configuration after a change.
 func (r *Raft) after(c Change) (Configuration, error) {
 	members := slices.Clone(r.log.configuration().Members)
 	i := slices.IndexFunc(members, func(m Member) bool { return m.ID == c.ID })
@@ -81,25 +69,22 @@ func (r *Raft) after(c Change) (Configuration, error) {
 	if !slices.ContainsFunc(members, func(m Member) bool { return !m.Learner }) {
 		return Configuration{}, ErrImpossibleChange // Nobody could ever commit it.
 	}
-	// With another voter gone, those that are left might never commit the change, and never
-	// elect a leader again. Adding a learner leaves the quorum as it is.
+	// Otherwise the rest might never commit the change, nor elect a leader again.
 	if c.Kind != AddLearner && !next.HasQuorum(r.heardRecently) {
 		return Configuration{}, ErrNotReady
 	}
 	return next, nil
 }
 
-// caughtUp reports whether a learner can become a voter. It must have the latest
-// configuration, and with it the entry that added it: before that it may belong to no
-// cluster yet, and such a member drops requests for its vote.
+// caughtUp requires the entry that added the learner: before that it may belong to no cluster
+// and drop requests for its vote.
 func (r *Raft) caughtUp(id MemberID) bool {
 	matchIndex := r.followers[id].matchIndex
 	return r.heardRecently(id) && matchIndex >= r.log.configurationIndex() && matchIndex+maxPromotionLag >= r.log.last().Index
 }
 
-// trackFollowers makes followers match the latest configuration. It is called right after
-// an entry was appended. A new follower is sent that entry at once, and its answer tells
-// what it lacks.
+// trackFollowers must run right after an entry was appended: a new follower is sent it at
+// once.
 func (r *Raft) trackFollowers() {
 	followers := map[MemberID]*follower{}
 	for _, m := range r.log.configuration().Members {
@@ -114,13 +99,9 @@ func (r *Raft) trackFollowers() {
 	r.followers = followers
 }
 
-// mayCampaign reports whether the member is a voter. While the last change may still be
-// lost, being one before it is enough: a member that is being removed can be the only one
-// that has the newest entry, and then nobody else can win. It still needs a quorum of the
-// latest configuration, in which its own vote does not count.
-//
-// This must not ask for the last configuration that is known to be committed. After a
-// restart, that may be an old one without this member.
+// mayCampaign accepts a member that is being removed, because it can be the only one with the
+// newest entry. It must not ask for the last committed configuration: after a restart that may
+// be an old one without this member.
 func (r *Raft) mayCampaign() bool {
 	return r.log.configuration().IsVoter(r.ID) ||
 		r.log.configurationIndex() > r.commitIndex && r.log.previousConfiguration().IsVoter(r.ID)

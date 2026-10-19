@@ -6,14 +6,12 @@ import (
 	"time"
 )
 
-// maxUnanswered bounds the AppendEntries sent to one follower without an answer. A
-// heartbeat starts the count again, because the messages may be lost.
+// maxUnanswered bounds the AppendEntries on their way to a follower until the next heartbeat.
 const maxUnanswered = 16
 
-// maxHeldBack bounds the entries that a leader keeps for followers slower than the load.
+// maxHeldBack bounds the entries that a leader keeps for slow followers.
 const maxHeldBack = 1 << 16
 
-// follower is what the leader knows about another member.
 type follower struct {
 	nextIndex  uint64
 	matchIndex uint64
@@ -23,8 +21,7 @@ type follower struct {
 	transfer   *transfer // of a snapshot, if one has begun
 }
 
-// transfer goes on with its snapshot even if the leader has a newer one by now. One part
-// at a time is on its way.
+// transfer goes on with its snapshot even if there is a newer one, one part at a time.
 type transfer struct {
 	Snapshot
 	offset int // of that part
@@ -49,7 +46,6 @@ func (r *Raft) heardRecently(id MemberID) bool {
 	return id == r.ID || r.now < r.followers[id].lastHeard+r.Timing.ElectionTimeout
 }
 
-// sendNewEntries sends every follower the entries it has not been sent.
 func (r *Raft) sendNewEntries() {
 	for _, m := range r.log.configuration().Members {
 		f := r.followers[m.ID]
@@ -66,13 +62,10 @@ func (r *Raft) allowedUnanswered(f *follower) int {
 	return maxUnanswered
 }
 
-// needsSnapshot reports whether the log no longer holds the entries, or the term of the
-// entry before them, that the follower needs next.
 func (r *Raft) needsSnapshot(f *follower) bool { return f.nextIndex <= r.log.base() }
 
-// passedByFollowers returns the last index that no answering follower needs any more: each
-// has it, or gets it with the snapshot on its way. If the leader forgot later entries,
-// the follower would need another snapshot after this one, and so on while the load lasts.
+// passedByFollowers returns the last index that no answering follower needs. If the leader
+// forgot later entries, a follower would need one snapshot after another under load.
 func (r *Raft) passedByFollowers() uint64 {
 	passed := r.lastApplied
 	for _, m := range r.log.configuration().Members {
@@ -89,9 +82,8 @@ func (r *Raft) passedByFollowers() uint64 {
 	return max(passed, r.lastApplied-min(r.lastApplied, maxHeldBack))
 }
 
-// sendHeartbeats sends every follower one message, an empty AppendEntries if there
-// is nothing new. If an earlier message was lost, the consistency check fails and
-// the follower's answer moves nextIndex back.
+// sendHeartbeats also finds lost messages: the consistency check fails and nextIndex goes
+// back.
 func (r *Raft) sendHeartbeats() {
 	r.heartbeatDeadline = r.now + r.Timing.HeartbeatInterval
 	for _, m := range r.log.configuration().Members {
@@ -99,7 +91,7 @@ func (r *Raft) sendHeartbeats() {
 		switch {
 		case m.ID == r.ID:
 		case f.transfer != nil && r.needsSnapshot(f):
-			// The part on its way may be lost or just slow. An empty one asks which.
+			// The part may be lost or just slow. An empty one asks which.
 			r.sendPart(m.ID, 0)
 		default:
 			f.unanswered = 0
@@ -108,7 +100,6 @@ func (r *Raft) sendHeartbeats() {
 	}
 }
 
-// sendNext sends a follower the next entries or the next part of a snapshot.
 func (r *Raft) sendNext(to MemberID) {
 	f := r.followers[to]
 	f.unanswered++
@@ -122,7 +113,6 @@ func (r *Raft) sendNext(to MemberID) {
 	r.sendPart(to, r.ChunkBytes)
 }
 
-// sendPart sends up to size bytes from the current position of the transfer.
 func (r *Raft) sendPart(to MemberID, size int) {
 	t := r.followers[to].transfer
 	end := min(t.offset+size, len(t.State))
@@ -146,8 +136,7 @@ func (r *Raft) sendAppendEntries(to MemberID) {
 	})
 }
 
-// followSender makes the member a follower of the leader that has sent m. It returns
-// false if m is from a deposed one.
+// followSender returns false if m is from a deposed leader.
 func (r *Raft) followSender(m Message) bool {
 	if m.Term < r.hardState.CurrentTerm {
 		r.send(m.From, r.hardState.CurrentTerm, StaleTerm{})
@@ -166,8 +155,7 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
 	if !r.followSender(m) {
 		return
 	}
-	// Committed entries are the same everywhere, so they need no check, and the log
-	// may no longer hold them.
+	// Committed entries are the same everywhere, and the log may no longer hold them.
 	if prev, ok := r.log.at(b.PrevLogIndex); b.PrevLogIndex > r.commitIndex && (!ok || prev.Term != b.PrevLogTerm) {
 		reply := AppendEntriesReply{PrevLogIndex: b.PrevLogIndex, ConflictIndex: r.log.last().Index + 1, Round: b.Round}
 		if ok {
@@ -184,8 +172,7 @@ func (r *Raft) handleAppendEntries(m Message, b AppendEntries) {
 	r.send(m.From, m.Term, AppendEntriesReply{Success: true, MatchIndex: verified, PrevLogIndex: b.PrevLogIndex, Round: b.Round})
 }
 
-// appendMissing adds the entries the log does not have. Only an entry that
-// conflicts removes what follows it: a delayed duplicate must not (§5.3).
+// appendMissing removes entries only on a conflict: a delayed duplicate must not (§5.3).
 func (r *Raft) appendMissing(entries []Entry) {
 	for _, e := range entries {
 		if e.Index <= r.commitIndex {
@@ -201,8 +188,6 @@ func (r *Raft) appendMissing(entries []Entry) {
 	}
 }
 
-// answeredBy notes that a follower has answered a message of the given round. It returns
-// nil if the member is not in the configuration.
 func (r *Raft) answeredBy(id MemberID, round uint64) *follower {
 	f := r.followers[id]
 	if f != nil {
@@ -234,9 +219,9 @@ func (r *Raft) handleAppendEntriesReply(from MemberID, b AppendEntriesReply) {
 	if last := r.log.lastOfTerm(b.ConflictTerm); b.ConflictTerm > 0 && last > 0 {
 		next = last + 1
 	}
-	// The follower refuses everything that was sent behind the conflict too, and those
-	// answers know less about it. So nextIndex never moves forward here, or the leader
-	// would send the same entries again and again.
+	// The follower also refuses what was sent behind the conflict, and those answers know
+	// less. If nextIndex went forward here, the leader would send the same entries again and
+	// again.
 	f.nextIndex = max(f.matchIndex+1, min(f.nextIndex, next, b.PrevLogIndex))
 }
 
@@ -244,9 +229,8 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
 	if !r.followSender(m) {
 		return
 	}
-	// A member that has everything must not go back to the snapshot, however late the
-	// message is: it may have acknowledged entries after it. The answer is the same as to
-	// entries up to that index, and so is what follows from it.
+	// A member that has everything must not go back to the snapshot: it may have acknowledged
+	// entries after it.
 	have, ok := r.log.at(b.LastIncludedIndex)
 	if b.LastIncludedIndex <= r.commitIndex || ok && have.Term == b.LastIncludedTerm {
 		r.commitIndex = max(r.commitIndex, b.LastIncludedIndex)
@@ -272,8 +256,8 @@ func (r *Raft) handleInstallSnapshot(m Message, b InstallSnapshot) {
 	r.send(m.From, m.Term, InstallSnapshotReply{LastIncludedIndex: s.LastIncludedIndex, Offset: b.Offset, NextOffset: len(s.State), Round: b.Round})
 }
 
-// install replaces the whole log. It held no committed entry after the end of the
-// snapshot: then it would have held the entry at the end, too.
+// install replaces the whole log. It held no committed entry after the snapshot, or it would
+// have held the entry at its end too.
 func (r *Raft) install(s Snapshot) {
 	r.incoming = nil
 	r.snapshot = s
@@ -287,17 +271,16 @@ func (r *Raft) handleInstallSnapshotReply(from MemberID, b InstallSnapshotReply)
 	if f == nil {
 		return
 	}
-	// Only an answer to the part on its way counts. If each one led to another part, every
-	// copy of a message would live on until the end of the transfer.
+	// Only the part on its way counts, or every copy of a message would live on until the
+	// transfer ends.
 	if t := f.transfer; t != nil && t.LastIncludedIndex == b.LastIncludedIndex && t.offset == b.Offset {
 		t.offset = b.NextOffset
 		f.unanswered = 0
 	}
 }
 
-// advanceCommitIndex commits the highest entry that a quorum has made durable, if
-// it is from the current term. Entries of earlier terms are committed only
-// through a later one (§5.4.2, Figure 8).
+// advanceCommitIndex commits entries of earlier terms only through one of its own (§5.4.2,
+// Figure 8).
 func (r *Raft) advanceCommitIndex() {
 	members := r.log.configuration().Members
 	matched := make([]uint64, len(members))
@@ -322,7 +305,6 @@ func (r *Raft) advanceCommitIndex() {
 	}
 }
 
-// matchIndex returns the last index that is known to be durable on a member.
 func (r *Raft) matchIndex(id MemberID) uint64 {
 	if id == r.ID {
 		return r.durable.lastIndex

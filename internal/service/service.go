@@ -1,8 +1,5 @@
-// Package service is what clients and workers of a member talk to. It proposes their
-// commands, lets claims wait for a task, and measures the timers while the member leads.
-//
-// The server and the simulator share it. Its methods must be called in the turns of the
-// replica, from the same goroutine.
+// Package service proposes what clients and workers of a member ask for, lets claims wait for
+// a task, and measures the timers. Its methods must be called in the turns of the replica.
 package service
 
 import (
@@ -17,27 +14,21 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/timer"
 )
 
-// Besides these, a request can fail with raft.ErrNotLeader, which means that it has done
-// nothing, and with replica.ErrUnknown.
+// Requests can also fail with raft.ErrNotLeader, which means that nothing was done, and with
+// replica.ErrUnknown.
 var (
-	// ErrSessionExpired means that the session has ended. It says nothing about earlier
-	// copies of the request.
-	ErrSessionExpired = errors.New("the session has expired")
-	// ErrSuperseded means that the session has run a later command.
-	ErrSuperseded = errors.New("the session has run a later command")
-	// ErrTooManySessions means that there is no place for another session now.
+	// ErrSessionExpired says nothing about earlier copies of the request.
+	ErrSessionExpired  = errors.New("the session has expired")
+	ErrSuperseded      = errors.New("the session has run a later command")
 	ErrTooManySessions = errors.New("too many sessions")
-	// ErrPollAgain means that a claim has found nothing yet. It must be repeated under the
-	// same number, because a copy of it may still get a lease.
+	// ErrPollAgain means that the claim must be repeated under the same number, because a copy
+	// of it may still get a lease.
 	ErrPollAgain = errors.New("no task is ready, poll again")
-	// ErrInvalid means that a claim or the number of a command breaks the rules.
-	ErrInvalid = errors.New("invalid request")
+	ErrInvalid   = errors.New("invalid request")
 )
 
-// maxCommandBytes bounds an entry of the log.
 const maxCommandBytes = 1 << 20
 
-// Lease is a task that a worker has claimed.
 type Lease struct {
 	Workflow uint64
 	Task     int
@@ -48,7 +39,6 @@ type Lease struct {
 	Inputs [][]byte
 }
 
-// Service serves one member.
 type Service struct {
 	replica   *replica.Replica
 	sessions  *session.Sessions
@@ -61,7 +51,6 @@ type Service struct {
 	claiming map[string]int // proposed claims without an answer, by task type
 }
 
-// poll is a claim that waits for a task.
 type poll struct {
 	session, seq uint64
 	types        []string
@@ -69,8 +58,8 @@ type poll struct {
 	done         func(Lease, error)
 }
 
-// New returns the service of a member. The replica must apply its commands to sessions,
-// which must be around the scheduler. A claim waits for a task for up to pollTime.
+// New needs a replica that applies its commands to sessions, which must be around the
+// scheduler.
 func New(r *replica.Replica, sessions *session.Sessions, scheduler *sched.Scheduler, pollTime time.Duration) *Service {
 	return &Service{
 		replica: r, sessions: sessions, scheduler: scheduler, pollTime: pollTime,
@@ -78,20 +67,17 @@ func New(r *replica.Replica, sessions *session.Sessions, scheduler *sched.Schedu
 	}
 }
 
-// Every method below calls done exactly once, now or in a later turn, unless the process
-// stops first.
+// Every method below calls done exactly once, now or later, unless the process stops first.
 
-// OpenSession opens a session and passes its ID on.
 func (s *Service) OpenSession(o session.Owner, done func(id uint64, err error)) {
 	s.request(session.Open(o), func(a session.Answer, err error) { done(a.Session, err) })
 }
 
-// CloseSession ends a session.
 func (s *Service) CloseSession(id uint64, done func(error)) {
 	s.request(session.Close(id), func(_ session.Answer, err error) { done(err) })
 }
 
-// Do runs a command of a session, other than a claim.
+// Do runs any command but a claim.
 func (s *Service) Do(id, seq uint64, command []byte, done func(sched.Result, error)) {
 	if len(command) > maxCommandBytes {
 		done(sched.Result{}, ErrInvalid)
@@ -106,7 +92,6 @@ func (s *Service) Do(id, seq uint64, command []byte, done func(sched.Result, err
 	})
 }
 
-// Claim leases a task of one of the types.
 func (s *Service) Claim(now time.Duration, id, seq uint64, types []string, done func(Lease, error)) {
 	if sched.ValidateTypes(types) != nil {
 		done(Lease{}, ErrInvalid) // It would wait forever.
@@ -115,8 +100,7 @@ func (s *Service) Claim(now time.Duration, id, seq uint64, types []string, done 
 	s.polls = append(s.polls, poll{id, seq, types, now + s.pollTime, done})
 }
 
-// Workflow passes on a workflow, or false if there is none with this ID. It includes every
-// command that was answered before the call.
+// Workflow includes every command that was answered before the call.
 func (s *Service) Workflow(id uint64, done func(sched.Workflow, bool, error)) {
 	s.replica.Read(func(err error) {
 		if err != nil {
@@ -128,7 +112,6 @@ func (s *Service) Workflow(id uint64, done func(sched.Workflow, bool, error)) {
 	})
 }
 
-// EndTurn ends the turn that began at now and proposes what has become possible or due.
 func (s *Service) EndTurn(now time.Duration) error {
 	// First, because now is too early for the timers that this turn arms after a slow sync.
 	s.proposeTimers(now)
@@ -136,8 +119,6 @@ func (s *Service) EndTurn(now time.Duration) error {
 		return err
 	}
 	if s.proposeClaims(now) {
-		// Send the proposals now and not with the next input. What their commit makes possible
-		// is for a later turn.
 		return s.replica.EndTurn(now)
 	}
 	return nil
@@ -145,7 +126,6 @@ func (s *Service) EndTurn(now time.Duration) error {
 
 func (s *Service) proposeTimers(now time.Duration) {
 	leading := s.replica.Leading()
-	// A timer that is refused or lost is due again later.
 	for _, t := range s.timers.Due(now, leading) {
 		s.replica.Propose(session.Unnumbered(sched.TimerFired(t)), func([]byte, error) {})
 	}
@@ -162,9 +142,8 @@ func (s *Service) proposeClaims(now time.Duration) (proposed bool) {
 		switch {
 		case !leading:
 			p.done(Lease{}, raft.ErrNotLeader)
-		// A settled claim gets its answer from the session without a ready task. Whether a
-		// session has ended is for the log to decide: this member may not know yet that it
-		// was opened.
+		// A settled claim needs no task. Whether a session has ended is for the log to decide:
+		// this member may not know yet that it was opened.
 		case s.sessions.Settled(p.session, p.seq) || s.canClaim(p.types):
 			s.claim(p)
 			proposed = true
@@ -177,8 +156,7 @@ func (s *Service) proposeClaims(now time.Duration) (proposed bool) {
 	return proposed
 }
 
-// canClaim reports whether there are more ready tasks of a type than claims on their way
-// that may take one. Without this, each new task would wake all waiting claims.
+// canClaim counts the claims on their way, or each new task would wake all that wait.
 func (s *Service) canClaim(types []string) bool {
 	for _, name := range types {
 		if s.scheduler.Ready(name) > s.claiming[name] {
@@ -210,8 +188,7 @@ func (s *Service) claim(p poll) {
 	})
 }
 
-// lease adds the content of a task, which the stored result of a claim is too small for. It
-// cannot have changed since the claim.
+// lease adds the content of the task, which the stored result of a claim is too small for.
 func (s *Service) lease(r sched.Result) Lease {
 	l := Lease{Workflow: r.Workflow, Task: r.Task, Token: r.Token}
 	if w, ok := s.scheduler.Workflow(r.Workflow); ok {

@@ -13,8 +13,7 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 )
 
-// view is what the clients together can know about the scheduler. Unlike the ledger it
-// contains no timers, because no client sees them: a lease may end at any time, and a finished
+// view is what the clients can know. They see no timers: a lease may end and a finished
 // workflow may be gone at any time.
 type view struct {
 	newest    uint64            // workflow or token
@@ -36,8 +35,7 @@ type knownTask struct {
 	result   string
 }
 
-// step reports whether an operation can have had its result in the given state, and returns
-// the state after it (docs/design.md, section 10).
+// step reports whether an operation can have had its result (docs/design.md, section 10).
 func (v view) step(op Operation) (bool, view) {
 	if op.Seq == 0 {
 		return v.read(op)
@@ -79,7 +77,6 @@ func (v view) step(op Operation) (bool, view) {
 	return false, v
 }
 
-// issue reports whether a workflow or token can be new. Both are log indices.
 func (v *view) issue(id uint64) bool {
 	newer := id > v.newest
 	v.newest = id
@@ -98,13 +95,11 @@ func (w known) with(i int, t knownTask) known {
 	return w
 }
 
-// mayHaveEnded reports whether a workflow is known to have ended, or can have failed because
-// of attempts that nobody has heard of.
+// mayHaveEnded allows for failed attempts that nobody has heard of.
 func (w known) mayHaveEnded() bool {
 	return w.ended != 0 || slices.ContainsFunc(w.tasks, func(t knownTask) bool { return !t.done })
 }
 
-// failed returns a workflow of which nothing but its end is known.
 func (w known) failed() known {
 	if w.ended == 0 {
 		w.ended = sched.WorkflowFailed
@@ -242,7 +237,7 @@ func TestImpossibleHistoriesAreNotLinearizable(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		want porcupine.CheckResult
-		// Each operation ends before the next one begins, unless it has times of its own.
+		// Operations without times follow one another.
 		history []Operation
 	}{
 		{"a lease that expired in between", porcupine.Ok, []Operation{submit, claim(1, 0, 7), claim(2, 0, 9), complete(4, 1, 7, sched.StaleLease), complete(4, 2, 9, sched.OK), claim(3, 1, 11)}},

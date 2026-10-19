@@ -10,7 +10,6 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/store"
 )
 
-// diskOp is an operation at which a member can crash.
 type diskOp string
 
 const (
@@ -30,22 +29,17 @@ const (
 
 // disk is a store.FS that knows what a power loss would leave.
 type disk struct {
-	// before runs before each operation. It may crash the member, or return an error
-	// with which the operation fails.
+	// before may crash the member, or return an error with which the operation fails.
 	before func(op diskOp, name string) error
-	// rand decides what a failed directory sync has made durable.
-	rand *rand.Rand
-	// synced runs when content has become durable, together with the file's name.
+	rand   *rand.Rand
 	synced func(name string, added []byte)
 
-	files  map[string]*file // what the process sees
-	newest *file            // the segment that was synced last
-	// durable is the directory at the last SyncDir, pending the changes since.
+	files   map[string]*file // what the process sees
+	newest  *file            // the segment that was synced last
 	durable map[string]*file
 	pending []change
 }
 
-// change is a change of the directory that concerns one file.
 type change struct {
 	file  *file
 	apply func(dir map[string]*file)
@@ -56,11 +50,10 @@ type file struct {
 	name    string
 	content []byte
 	durable int // the length that is certain to survive
-	// syncFailed is set forever by a failed sync. The kernel may have marked the pages
-	// clean, so later syncs succeed without writing them.
+	// syncFailed is for ever: the kernel may have marked the pages clean, so later syncs
+	// succeed without writing them.
 	syncFailed bool
-	// reported is the length that synced has been told about, under this name.
-	reported int
+	reported   int
 }
 
 func newDisk() *disk { return &disk{files: map[string]*file{}, durable: map[string]*file{}} }
@@ -149,7 +142,7 @@ func (d *disk) change(f *file, apply func(dir map[string]*file)) {
 }
 
 func (f *file) Write(p []byte) (int, error) {
-	// A process can stop in the middle of a write, and not only between sectors.
+	// A process can also stop in the middle of a sector.
 	half := len(p) * 2 / 5
 	if err := f.disk.before(opWrite, f.name); err != nil {
 		return 0, err
@@ -187,7 +180,6 @@ func (f *file) report() {
 	}
 }
 
-// losePower keeps a random subset of the unsynced directory changes and sectors.
 func (d *disk) losePower(r *rand.Rand) {
 	for _, c := range d.pending {
 		if r.IntN(2) == 0 {
@@ -200,8 +192,7 @@ func (d *disk) losePower(r *rand.Rand) {
 	}
 }
 
-// damage changes a bit of something that was synced. Half of the time it is in the last
-// page of the newest segment, where damage is easily mistaken for a torn write.
+// damage often hits the last page of the newest segment, where it looks like a torn write.
 func (d *disk) damage(r *rand.Rand) {
 	f, from := d.newest, 0
 	if f != nil {
@@ -225,7 +216,6 @@ func (f *file) tear(r *rand.Rand) {
 			kept = end
 		}
 	}
-	// The file may end anywhere after the last sector that was kept.
 	f.content = f.content[:kept+r.IntN(len(f.content)-kept+1)]
 	f.durable, f.reported, f.syncFailed = len(f.content), len(f.content), false
 }

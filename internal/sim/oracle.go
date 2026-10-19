@@ -50,12 +50,10 @@ type oracle struct {
 	w         *world
 	violation *Violation
 
-	// disks holds for each member what its log is certain to contain after a power
-	// loss.
-	disks   []store.Recovered
-	entries map[position]seenEntry
-	leaders map[uint64]raft.MemberID
-	// candidates counts the members that asked for votes in a term.
+	// disks holds what each log is certain to contain after a power loss.
+	disks      []store.Recovered
+	entries    map[position]seenEntry
+	leaders    map[uint64]raft.MemberID
 	candidates map[uint64]map[raft.MemberID]bool
 	successors map[uint64]raft.MemberID // chosen by the leader before
 	committed  []committedEntry         // from firstIndex on
@@ -63,10 +61,8 @@ type oracle struct {
 	answers    map[uint64][]byte // to each request that has been applied, by index
 	lastRun    uint64            // index of the newest of them
 	results    map[numbered]sched.Result
-	// states holds a digest of the whole state at some indices, and known has the same
-	// digests as keys.
-	states map[uint64]uint64
-	known  map[uint64]bool
+	states     map[uint64]uint64
+	known      map[uint64]bool
 	// onMajority holds uncommitted entries of old terms that were on a majority.
 	onMajority       map[uint64]uint64
 	reigns           map[uint64]reign
@@ -75,7 +71,6 @@ type oracle struct {
 
 type position struct{ index, term uint64 }
 
-// numbered names a command by its session and its number there.
 type numbered struct{ session, seq uint64 }
 
 type committedEntry struct {
@@ -88,7 +83,6 @@ type seenEntry struct {
 	prevTerm uint64
 }
 
-// reign describes the start of a leader's term.
 type reign struct {
 	lastOldIndex uint64 // last entry before its no-op
 	atRisk       bool   // that entry was not on a majority yet
@@ -113,7 +107,6 @@ func newOracle(w *world) *oracle {
 	}
 }
 
-// fail records the first violation. The run stops after the current event.
 func (o *oracle) fail(check, format string, args ...any) {
 	if o.violation == nil {
 		o.violation = &Violation{Check: check, Detail: fmt.Sprintf(format, args...), At: o.w.now}
@@ -123,7 +116,6 @@ func (o *oracle) fail(check, format string, args ...any) {
 
 func (o *oracle) committedIndex() uint64 { return firstIndex + uint64(len(o.committed)) - 1 }
 
-// diskEntry returns an entry that is durable on a member.
 func (o *oracle) diskEntry(n int, index uint64) (raft.Entry, bool) {
 	entries := o.disks[n].Entries
 	if len(entries) == 0 || index < entries[0].Index || index >= entries[0].Index+uint64(len(entries)) {
@@ -132,14 +124,12 @@ func (o *oracle) diskEntry(n int, index uint64) (raft.Entry, bool) {
 	return entries[index-entries[0].Index], true
 }
 
-// covers reports whether a member holds the entry at p durably, in its log or as part
-// of its snapshot.
+// covers reports whether a member holds the entry at p durably, in its log or in its snapshot.
 func (o *oracle) covers(n int, p position) bool {
 	e, ok := o.diskEntry(n, p.index)
 	return ok && e.Term == p.term || p.index <= o.disks[n].Snapshot.LastIncludedIndex
 }
 
-// prevTerm returns the term of the entry before index on a member's disk.
 func (o *oracle) prevTerm(n int, index uint64) uint64 {
 	if s := o.disks[n].Snapshot; s.LastIncludedIndex == index-1 {
 		return s.LastIncludedTerm
@@ -148,7 +138,6 @@ func (o *oracle) prevTerm(n int, index uint64) uint64 {
 	return e.Term
 }
 
-// recovered notes what is on a member's disk after it has started.
 func (o *oracle) recovered(n *node) {
 	r, err := store.Load(n.disk.certain())
 	if err != nil {
@@ -166,7 +155,6 @@ func (o *oracle) recovered(n *node) {
 	}
 }
 
-// synced notes the batch that a member has just made durable.
 func (o *oracle) synced(n *node, name string, added []byte) {
 	if !n.up {
 		return // Recovery writes copies; see recovered.
@@ -207,7 +195,6 @@ func (o *oracle) synced(n *node, name string, added []byte) {
 	}
 }
 
-// overwrites notes that a member is about to replace its entries from index on.
 func (o *oracle) overwrites(n *node, index uint64) {
 	for e, ok := o.diskEntry(n.number, index); ok; e, ok = o.diskEntry(n.number, e.Index+1) {
 		if e.Index == index {
@@ -283,7 +270,6 @@ func (o *oracle) leads(n *node, term uint64) {
 	o.leaders[term] = n.id
 }
 
-// observe checks a member after each of its turns.
 func (o *oracle) observe(n *node) {
 	last, now := n.last, n.raft.Status()
 	n.last = now
@@ -321,8 +307,8 @@ func (o *oracle) observe(n *node) {
 }
 
 func (o *oracle) elected(n *node, now raft.Status) {
-	// A voter that has moved on to a later term may have voted before. Its disk no
-	// longer tells.
+	// A voter that has moved on to a later term may have voted before. Its disk no longer
+	// tells.
 	if !n.raft.Configuration().HasQuorum(func(id raft.MemberID) bool {
 		hs := o.disks[id-1].HardState
 		return hs.CurrentTerm > now.CurrentTerm || hs == raft.HardState{CurrentTerm: now.CurrentTerm, VotedFor: n.id}
@@ -330,8 +316,8 @@ func (o *oracle) elected(n *node, now raft.Status) {
 		o.fail(checkElected, "member %d leads term %d", n.id, now.CurrentTerm)
 	}
 	for _, e := range o.committed {
-		// A candidate can sleep on its votes and find out late that it was elected, when a
-		// later term has already committed entries. It cannot commit anything.
+		// A candidate can sleep on its votes and find out late that it was elected. It cannot
+		// commit anything.
 		if e.in >= now.CurrentTerm {
 			break
 		}
@@ -372,7 +358,6 @@ func (o *oracle) elected(n *node, now raft.Status) {
 	}
 }
 
-// configuration returns the latest configuration in a member's log and its index.
 func (o *oracle) configuration(n *node) (uint64, raft.Configuration) {
 	s := n.raft.Status()
 	for i := s.LastIndex; i > s.BaseIndex; i-- {
@@ -383,7 +368,6 @@ func (o *oracle) configuration(n *node) (uint64, raft.Configuration) {
 	return o.committedConfiguration(s.BaseIndex)
 }
 
-// committedConfiguration returns the configuration that was committed last up to an index.
 func (o *oracle) committedConfiguration(index uint64) (uint64, raft.Configuration) {
 	for i := index; i >= firstIndex; i-- {
 		if e := o.committed[i-firstIndex].Entry; e.Kind == raft.EntryConfiguration {
@@ -401,9 +385,8 @@ func (o *oracle) decode(e raft.Entry) raft.Configuration {
 	return c
 }
 
-// lookForFigure8 finds a leader that has brought an old entry to a majority but none
-// of its own. The entry may still be lost, so it must not be committed. An entry that
-// was on a majority before the election is safe: its own leader could commit it.
+// lookForFigure8 finds a leader that has brought an old entry to a majority but none of its
+// own. If it was on a majority before the election, its own leader could commit it.
 func (o *oracle) lookForFigure8(n *node, now raft.Status) {
 	r := o.reigns[now.CurrentTerm]
 	old, _ := n.raft.Entry(r.lastOldIndex)
@@ -422,7 +405,6 @@ func (o *oracle) onQuorum(n *node, p position) bool {
 	})
 }
 
-// commits checks the entries that a member has newly committed.
 func (o *oracle) commits(n *node) {
 	now := n.raft.Status()
 	commitIndex := now.CommitIndex
@@ -455,8 +437,7 @@ func (o *oracle) commits(n *node) {
 	}
 }
 
-// applied checks the answer to a request. The first member to get to an index is compared
-// with the ledger, the others with the first.
+// applied compares the first member at an index with the ledger, the others with the first.
 func (o *oracle) applied(n *node, index uint64, request, answer []byte) {
 	if index <= o.lastRun {
 		if !bytes.Equal(o.answers[index], answer) {
@@ -490,7 +471,6 @@ func (o *oracle) applied(n *node, index uint64, request, answer []byte) {
 	}
 }
 
-// encoded notes the whole state of a member after the entry at index.
 func (o *oracle) encoded(n *node, index uint64, state []byte) {
 	digest := hash(state)
 	if have, ok := o.states[index]; ok && have != digest {
@@ -499,7 +479,6 @@ func (o *oracle) encoded(n *node, index uint64, state []byte) {
 	o.states[index], o.known[digest] = digest, true
 }
 
-// restored checks the state in a snapshot that a member takes over.
 func (o *oracle) restored(n *node, state []byte) {
 	if !o.known[hash(state)] {
 		o.fail(checkSameState, "member %d restores a state that no member had", n.id)
@@ -509,7 +488,6 @@ func (o *oracle) restored(n *node, state []byte) {
 	}
 }
 
-// acknowledged checks the answer that a client gets for a command.
 func (o *oracle) acknowledged(id, seq uint64, result sched.Result) {
 	if want, ok := o.results[numbered{id, seq}]; !ok || result != want {
 		o.fail(checkAcknowledged, "command %d of session %d was acknowledged with %+v, its result is %+v", seq, id, result, want)
@@ -517,7 +495,6 @@ func (o *oracle) acknowledged(id, seq uint64, result sched.Result) {
 	o.lastAcknowledged = o.w.now
 }
 
-// leased checks the lease that a worker gets.
 func (o *oracle) leased(id, seq uint64, l service.Lease) {
 	o.acknowledged(id, seq, sched.Result{Status: sched.OK, Workflow: l.Workflow, Task: l.Task, Token: l.Token})
 	w := o.ledger.workflows[l.Workflow]
@@ -534,7 +511,6 @@ func (o *oracle) leased(id, seq uint64, l service.Lease) {
 	}
 }
 
-// checkRecovered runs at the end, long after the last fault.
 func (o *oracle) checkRecovered() {
 	if o.violation != nil {
 		return

@@ -10,15 +10,11 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
 
-// The snapshot file is a sequence of batches. Each starts with one of these bytes.
 const (
 	stateChunk byte = iota
-	// snapshotTrailer is the last batch. It makes the file a snapshot.
 	snapshotTrailer
 )
 
-// encodeTrailer returns the root of a member's durable state. logStart is the number of
-// the first segment that recovery needs.
 func encodeTrailer(logStart uint64, s raft.Snapshot) []byte {
 	b := binary.AppendUvarint([]byte{snapshotTrailer}, logStart)
 	b = binary.AppendUvarint(b, s.LastIncludedIndex)
@@ -41,8 +37,8 @@ func decodeTrailer(b []byte) (logStart uint64, s raft.Snapshot, err error) {
 	return logStart, s, nil
 }
 
-// readSnapshot returns the snapshot and the content of its file. The file got its name
-// only after all of it was synced, so whatever is incomplete is damaged.
+// readSnapshot finds damage in whatever is incomplete: the file got its name after it was
+// synced.
 func readSnapshot(fsys FS) (logStart uint64, s raft.Snapshot, content []byte, err error) {
 	content, err = fsys.ReadFile(snapshotName)
 	if err != nil {
@@ -68,7 +64,6 @@ func readSnapshot(fsys FS) (logStart uint64, s raft.Snapshot, content []byte, er
 	return logStart, s, content, nil
 }
 
-// writeSnapshot writes a whole snapshot and makes it the current one.
 func writeSnapshot(fsys FS, name string, chunkBytes int, logStart uint64, s raft.Snapshot) error {
 	w, err := newSnapshotWriter(fsys, name)
 	if err != nil {
@@ -82,7 +77,6 @@ func writeSnapshot(fsys FS, name string, chunkBytes int, logStart uint64, s raft
 	return w.publish(logStart, s)
 }
 
-// snapshotWriter writes a snapshot under a temporary name.
 type snapshotWriter struct {
 	fs      FS
 	name    string
@@ -104,8 +98,7 @@ func (w *snapshotWriter) addChunk(state []byte) error {
 	return w.add(append([]byte{stateChunk}, state...))
 }
 
-// publish completes the snapshot and makes it the current one. Every segment from
-// logStart on must be durable already, also its name.
+// publish needs every segment from logStart on to be durable, with its name.
 func (w *snapshotWriter) publish(logStart uint64, s raft.Snapshot) error {
 	if err := w.add(encodeTrailer(logStart, s)); err != nil {
 		return err
@@ -126,8 +119,8 @@ func writeSynced(f File, content []byte) error {
 	return f.Sync()
 }
 
-// checkNew tells a directory in which Create has not finished from one that has lost
-// its snapshot: Create writes nothing but an empty batch before the snapshot.
+// checkNew tells an unfinished Create from a lost snapshot: Create writes nothing but an empty
+// batch before the snapshot.
 func checkNew(fsys FS, segments []uint64) error {
 	missing := fmt.Errorf("snapshot is missing: %w", ErrDamaged)
 	switch {

@@ -21,20 +21,15 @@ const (
 	segmentTemp  = "log.tmp"
 )
 
-// ErrNew means that the directory belongs to no member yet.
 var ErrNew = errors.New("directory holds no member")
 
-// Options set sizes. They do not affect what is recovered.
 type Options struct {
-	// SegmentBytes is the size from which on a segment is full.
 	SegmentBytes int
-	// ChunkBytes is the part of a snapshot that is written at once.
-	ChunkBytes int
+	ChunkBytes   int
 }
 
-// Store is the durable state of a member: the latest snapshot and the log since.
-// Any error it returns means that the process must stop: after a failed sync nobody
-// knows what is on the disk.
+// Store is the durable state of a member. After any error the process must stop: nobody knows
+// what is on the disk after a failed sync.
 type Store struct {
 	Options
 	fs       FS
@@ -45,32 +40,27 @@ type Store struct {
 	saving   *saving
 }
 
-// segment is a file with consecutive batches. It is named by the first one, and it is
-// never without one.
+// segment is named by its first batch and never without one.
 type segment struct {
 	number uint64
-	// low is the lowest index of an entry in it, or noEntries.
-	low uint64
+	low    uint64
 }
 
 const noEntries = math.MaxUint64
 
 func segmentName(number uint64) string { return segmentPrefix + strconv.FormatUint(number, 10) }
 
-// Recovered is the state that a snapshot and the batches after it add up to.
 type Recovered struct {
 	Snapshot raft.Snapshot
-	// Entries may start before the end of the snapshot, never after it.
+	// Entries may start before the end of the snapshot, but not after it.
 	Entries   []raft.Entry
 	HardState raft.HardState
 	Batches   uint64 // number of the last batch
-	// Torn reports that a last batch was discarded because its sync never returned.
+	// Torn reports that a last batch was dropped because its sync never returned.
 	Torn bool
 }
 
-// Replay adds the batches in content, which must follow the ones already added. It
-// returns the size of the complete ones; a torn batch may come after them. low is the
-// lowest index of an entry in them.
+// Replay returns the size of the complete batches and the lowest index of an entry in them.
 func (r *Recovered) Replay(content []byte) (size int, low uint64, err error) {
 	payloads, size, err := decodeBatches(content, r.Batches+1)
 	if err != nil {
@@ -94,7 +84,6 @@ func (r *Recovered) Replay(content []byte) (size int, low uint64, err error) {
 	return size, low, nil
 }
 
-// replace puts e at its index and removes everything after it.
 func (r *Recovered) replace(e raft.Entry) error {
 	if len(r.Entries) > 0 {
 		first := r.Entries[0].Index
@@ -107,7 +96,6 @@ func (r *Recovered) replace(e raft.Entry) error {
 	return nil
 }
 
-// checkEntries reports damage if the entries do not continue the snapshot.
 func (r *Recovered) checkEntries() error {
 	if len(r.Entries) == 0 {
 		return nil
@@ -123,8 +111,7 @@ func (r *Recovered) checkEntries() error {
 	return nil
 }
 
-// Create makes the directory that of a new member with the given snapshot. It may be
-// repeated until it has succeeded once.
+// Create may be repeated until it has succeeded once.
 func Create(fsys FS, o Options, s raft.Snapshot) error {
 	if err := create(fsys, o, s); err != nil {
 		return fmt.Errorf("creating store: %w", err)
@@ -156,7 +143,6 @@ func Load(fsys FS) (Recovered, error) {
 	return r, err
 }
 
-// files is what load has found besides the state itself.
 type files struct {
 	names    []string
 	snapshot []byte
@@ -193,8 +179,8 @@ func load(fsys FS) (f files, r Recovered, err error) {
 		if n < logStart {
 			continue // Garbage that came back, or was not removed yet.
 		}
-		// A segment begins after the last batch before it was synced, so only the last
-		// segment can have a torn batch.
+		// Only the last segment can have a torn batch, because a segment begins after the
+		// batch before it was synced.
 		if r.Torn || n != r.Batches+1 {
 			return files{}, Recovered{}, fmt.Errorf("segment %d follows batch %d (torn: %t): %w", n, r.Batches, r.Torn, ErrDamaged)
 		}
@@ -215,12 +201,9 @@ func load(fsys FS) (f files, r Recovered, err error) {
 	return f, r, r.checkEntries()
 }
 
-// Open recovers the state in fsys. It returns ErrNew if there is none.
-//
-// What it reads may come from the page cache without being on the disk, for example
-// after a failed sync. So it writes fresh copies of the snapshot and the last segment,
-// without a torn last batch, and returns only when they are durable. Earlier segments
-// need no copy, because the next one was begun after their last sync had succeeded.
+// Open returns ErrNew if there is no state. What it reads may be only in the page cache, after
+// a failed sync. So it writes and syncs copies of the snapshot and the last segment. Earlier
+// segments were synced before the next one was begun.
 func Open(fsys FS, o Options) (*Store, Recovered, error) {
 	if o.ChunkBytes < 1 {
 		panic(fmt.Sprintf("store: ChunkBytes = %d", o.ChunkBytes))
@@ -230,7 +213,7 @@ func Open(fsys FS, o Options) (*Store, Recovered, error) {
 		return nil, Recovered{}, err
 	}
 	if len(f.last) == 0 {
-		// The first batch of a new segment was lost. A segment must not be without one.
+		// A segment must not be without a first batch.
 		r.Batches++
 		f.last = encodeBatch(r.Batches, encodePayload(r.HardState, nil))
 	}
@@ -282,8 +265,8 @@ func (s *Store) needs(name string) bool {
 	return slices.ContainsFunc(s.segments, func(g segment) bool { return segmentName(g.number) == name })
 }
 
-// Append writes one batch and returns when it is durable. Entries replace everything
-// in the log from the first one's index on.
+// Append returns when the batch is durable. Entries replace everything from the first one's
+// index on.
 func (s *Store) Append(hs raft.HardState, entries []raft.Entry) error {
 	if err := s.append(hs, entries, s.size >= s.SegmentBytes); err != nil {
 		return fmt.Errorf("writing log batch %d: %w", s.next, err)
@@ -317,7 +300,6 @@ func (s *Store) append(hs raft.HardState, entries []raft.Entry, newSegment bool)
 	return nil
 }
 
-// saving is a snapshot that is being written, one chunk at a time.
 type saving struct {
 	w        *snapshotWriter
 	rest     []byte // of the state
@@ -325,9 +307,7 @@ type saving struct {
 	logStart uint64
 }
 
-// BeginSave starts to replace the snapshot. The log keeps the entries from firstKept
-// on, which must not be above the end of the snapshot plus one. A save in progress is
-// abandoned.
+// BeginSave keeps the log from firstKept on, and abandons a save in progress.
 func (s *Store) BeginSave(snapshot raft.Snapshot, firstKept uint64) error {
 	if err := s.abandonSave(); err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
@@ -350,12 +330,10 @@ func (s *Store) abandonSave() error {
 	return f.Close()
 }
 
-// oldestNeeded returns the position of the segment with the entry at firstKept. Later
-// entries were written after it. If the log has only later ones, that is the segment
-// with the first of them, and without any entry only the current one, for its hard state.
-//
-// An entry at firstKept is in the newest segment with an entry at or below it: whatever
-// wrote that lower entry also removed firstKept, which was then written again.
+// oldestNeeded returns the position of the segment with the entry at firstKept. That is the
+// newest one with an entry at or below it: whatever wrote the lower entry also removed
+// firstKept, which was then written again. Without such an entry the current segment is needed
+// for its hard state.
 func (s *Store) oldestNeeded(firstKept uint64) int {
 	for i, g := range slices.Backward(s.segments) {
 		if g.low <= firstKept {
@@ -370,11 +348,10 @@ func (s *Store) oldestNeeded(firstKept uint64) int {
 	return len(s.segments) - 1
 }
 
-// Saving reports whether a snapshot is being written.
 func (s *Store) Saving() bool { return s.saving != nil }
 
-// ContinueSave writes the next chunk. After the last one the new snapshot replaces the
-// old one, and the segments that nobody needs any more are removed.
+// ContinueSave writes the next chunk. After the last one it removes the segments that nobody
+// needs.
 func (s *Store) ContinueSave() error {
 	if err := s.continueSave(); err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
@@ -396,8 +373,7 @@ func (s *Store) continueSave() error {
 	return s.removeBefore(v.logStart)
 }
 
-// Install replaces the snapshot and the whole log by a snapshot from the leader. A save
-// in progress is abandoned.
+// Install replaces the snapshot and the whole log.
 func (s *Store) Install(hs raft.HardState, snapshot raft.Snapshot) error {
 	if err := s.install(hs, snapshot); err != nil {
 		return fmt.Errorf("installing snapshot: %w", err)
@@ -409,8 +385,7 @@ func (s *Store) install(hs raft.HardState, snapshot raft.Snapshot) error {
 	if err := s.abandonSave(); err != nil {
 		return err
 	}
-	// The new log is a segment without entries. Until the snapshot has its name, it is
-	// just another batch of the old log.
+	// Until the snapshot has its name, this is just another batch of the old log.
 	logStart := s.next
 	if err := s.append(hs, nil, true); err != nil {
 		return err

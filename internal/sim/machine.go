@@ -4,13 +4,12 @@ import (
 	"bytes"
 )
 
-// machine shows the oracle what a member does with its state machine.
 type machine struct {
 	w *world
 	n *node
 }
 
-// sampleInterval is how many entries lie between two comparisons of whole states.
+// sampleInterval is in entries, because encoding the whole state is slow.
 const sampleInterval = 16
 
 func (m machine) Apply(index uint64, request []byte) []byte {

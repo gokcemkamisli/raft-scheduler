@@ -6,16 +6,14 @@ Runs: 20
 Caught by: a read sees every command committed before it began
 
 diff --git a/internal/raft/read.go b/internal/raft/read.go
-index 1ceb752..87bc07e 100644
+index ff6f197..12c3723 100644
 --- a/internal/raft/read.go
 +++ b/internal/raft/read.go
-@@ -1,11 +1,14 @@
+@@ -1,9 +1,12 @@
  package raft
  
 +import "time"
 +
- // read waits until the member has proved that it was still the leader after the read
- // arrived, and has applied everything that was committed by then (thesis §6.4).
  type read struct {
  	id    ReadID
  	index uint64
@@ -23,17 +21,17 @@ index 1ceb752..87bc07e 100644
 +	began time.Duration
  }
  
- // Read asks for a linearizable read of the state machine. The read may be answered when
-@@ -25,7 +28,7 @@ func (r *Raft) Read() (ReadID, error) {
+ // Read asks for a linearizable read (thesis §6.4). Its ID appears in Output.Reads, or never if
+@@ -18,7 +21,7 @@ func (r *Raft) Read() (ReadID, error) {
+ 	}
  	r.lastID++
- 	// Before the no-op is committed, the member may not know what earlier leaders have
- 	// committed. All of that lies before the no-op.
+ 	// Only the no-op shows what earlier leaders have committed. All of that lies before it.
 -	r.reads = append(r.reads, read{r.lastID, max(r.commitIndex, r.termStart), r.round})
 +	r.reads = append(r.reads, read{r.lastID, max(r.commitIndex, r.termStart), r.round, r.now})
  	return r.lastID, nil
  }
  
-@@ -50,7 +53,7 @@ func (r *Raft) sendRound() {
+@@ -39,7 +42,7 @@ func (r *Raft) sendRound() {
  func (r *Raft) confirmedReads() (ids []ReadID) {
  	for len(r.reads) > 0 {
  		next := r.reads[0]
