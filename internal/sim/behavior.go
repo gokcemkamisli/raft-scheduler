@@ -43,12 +43,17 @@ func Behavior(plans []Plan) ([]byte, error) {
 				names[a.Result.Workflow] = tasks
 			}
 		}
-		leases := map[uint64]lease{}
+		leases := map[uint64]lease{} // by token
 		for _, a := range r.Applied {
 			if a.Command.Kind == sched.Claim && names[a.Result.Workflow] != 0 {
-				tokens++
-				leases[a.Result.Token] = lease{names[a.Result.Workflow], tokens}
+				leases[a.Result.Token] = lease{task: names[a.Result.Workflow]}
 			}
+		}
+		for _, token := range sortedKeys(leases) {
+			tokens++
+			leases[token] = lease{leases[token].task, tokens}
+		}
+		for _, a := range r.Applied {
 			if command := modelCommand(a, names, leases); command != "" {
 				if events.Len() > 0 {
 					events.WriteString(",\n")
@@ -61,7 +66,8 @@ func Behavior(plans []Plan) ([]byte, error) {
 	return fmt.Appendf(nil, "---- MODULE TraceData ----\nEXTENDS Integers\nTraceTasks == 1..%d\nTraceTokens == %d\nEvents == <<\n%s\n>>\n====\n", tasks, tokens, &events), nil
 }
 
-// lease has the names of a task and of its token in the model, which counts tokens.
+// lease has the names of a task and of its token in the model. The model counts tokens, so the
+// name of a token is its rank.
 type lease struct{ task, token int }
 
 // modelCommand returns a command as the model knows it, or "" if it is about something else.
