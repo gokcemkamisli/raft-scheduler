@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 	"github.com/gokcemkamisli/raft-scheduler/internal/session"
@@ -53,17 +51,16 @@ func (p *process) run(t *testing.T, l net.Listener) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := grpc.NewServer()
-	s.Register(g)
-	go g.Serve(l) //nolint:errcheck // it ends when the test stops it
 	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
 	go func() {
-		if err := s.Run(ctx); err != nil {
+		defer close(ended)
+		if err := s.Run(ctx, l); err != nil {
 			t.Errorf("Run: %v", err)
 		}
 	}()
 	p.Server = s
-	p.stop = func() { cancel(); <-s.stopped; g.Stop() }
+	p.stop = func() { cancel(); <-ended }
 	t.Cleanup(func() { p.stop() })
 }
 

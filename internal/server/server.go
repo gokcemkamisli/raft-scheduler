@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
 
 	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
@@ -166,8 +168,25 @@ func (s *Server) bootstrap() error {
 	return s.start()
 }
 
-// Run handles inputs until the context ends or the disk fails.
-func (s *Server) Run(ctx context.Context) error {
+// Run serves at the listener until the context ends or the disk fails.
+func (s *Server) Run(ctx context.Context, l net.Listener) error {
+	g := grpc.NewServer(grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: keepaliveTime / 2, PermitWithoutStream: true}))
+	raftv1.RegisterRaftServiceServer(g, receiver{receive: s.receive})
+	schedulerv1.RegisterSchedulerServiceServer(g, schedulerAPI{Server: s})
+	schedulerv1.RegisterOperatorServiceServer(g, operatorAPI{Server: s})
+	ctx, cancel := context.WithCancelCause(ctx)
+	go func() { cancel(g.Serve(l)) }()
+	defer g.Stop()
+	if err := s.loop(ctx); err != nil {
+		return err
+	}
+	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
+}
+
+func (s *Server) loop(ctx context.Context) error {
 	defer s.lock.Close() //nolint:errcheck // it holds no data
 	defer close(s.stopped)
 	defer func() {
@@ -230,13 +249,6 @@ func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
 		s.Log.Info("role changed", "role", after.Role, "term", after.CurrentTerm, "commit", after.CommitIndex)
 	}
 	return nil
-}
-
-// Register adds the services of the member to a gRPC server.
-func (s *Server) Register(g *grpc.Server) {
-	raftv1.RegisterRaftServiceServer(g, receiver{receive: s.receive})
-	schedulerv1.RegisterSchedulerServiceServer(g, schedulerAPI{Server: s})
-	schedulerv1.RegisterOperatorServiceServer(g, operatorAPI{Server: s})
 }
 
 func (s *Server) receive(r *raftv1.SendRequest) error {
