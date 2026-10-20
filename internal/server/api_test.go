@@ -12,8 +12,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 )
 
 type apiClient struct {
@@ -80,7 +82,7 @@ func TestWorkflowRunsOverTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &schedulerv1.ClaimTaskResponse{Workflow: submitted.GetWorkflow(), Token: first.GetToken(), Type: "a", Payload: []byte("one"), MaxResultBytes: 10}
+	want := &schedulerv1.ClaimTaskResponse{Workflow: submitted.GetWorkflow(), Token: first.GetToken(), Type: "a", Payload: []byte("one"), MaxResultBytes: 10, LeaseDuration: durationpb.New(sched.DefaultSettings().LeaseDuration)}
 	if diff := cmp.Diff(want, first, protocmp.Transform()); diff != "" {
 		t.Errorf("first lease (-want +got):\n%s", diff)
 	}
@@ -95,7 +97,7 @@ func TestWorkflowRunsOverTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = &schedulerv1.ClaimTaskResponse{Workflow: submitted.GetWorkflow(), Task: 1, Token: second.GetToken(), Type: "b", Payload: []byte("two"), Inputs: [][]byte{[]byte("1")}, MaxResultBytes: 20}
+	want = &schedulerv1.ClaimTaskResponse{Workflow: submitted.GetWorkflow(), Task: 1, Token: second.GetToken(), Type: "b", Payload: []byte("two"), Inputs: [][]byte{[]byte("1")}, MaxResultBytes: 20, LeaseDuration: want.GetLeaseDuration()}
 	if diff := cmp.Diff(want, second, protocmp.Transform()); diff != "" || second.GetToken() <= first.GetToken() {
 		t.Errorf("second lease after token %d (-want +got):\n%s", first.GetToken(), diff)
 	}

@@ -137,6 +137,8 @@ type Scheduler struct {
 	newTimers []Timer
 }
 
+func (s *Scheduler) LeaseDuration() time.Duration { return s.settings.LeaseDuration }
+
 func New(s Settings) *Scheduler {
 	return &Scheduler{settings: s, workflows: map[uint64]*Workflow{}, ready: map[string][]taskRef{}, leases: map[uint64]taskRef{}}
 }

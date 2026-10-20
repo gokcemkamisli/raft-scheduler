@@ -132,7 +132,7 @@ func TestClaimWaitsForATask(t *testing.T) {
 		t.Fatalf("a claim without a task was answered %d times and %d requests went through the log", a.calls, m.applied-before)
 	}
 	workflow := m.do(client, 1, submission(sched.TaskSpec{Payload: []byte("first")}, sched.TaskSpec{Payload: []byte("second"), Dependencies: []int{0}})).Workflow
-	want := Lease{Workflow: workflow, Token: a.lease.Token, Spec: sched.TaskSpec{Type: "a", Payload: []byte("first"), MaxAttempts: 1, MaxResultBytes: 10}}
+	want := Lease{Workflow: workflow, Token: a.lease.Token, Duration: sched.DefaultSettings().LeaseDuration, Spec: sched.TaskSpec{Type: "a", Payload: []byte("first"), MaxAttempts: 1, MaxResultBytes: 10}}
 	if diff := cmp.Diff(want, a.lease, cmpopts.EquateEmpty()); diff != "" || a.err != nil || a.calls != 1 {
 		t.Errorf("answered %d times, error %v, lease (-want +got):\n%s", a.calls, a.err, diff)
 	}

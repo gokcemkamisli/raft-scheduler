@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package scheduler.v1;
 
+import "google/protobuf/duration.proto";
+
 option go_package = "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1;schedulerv1";
 
 // See docs/design.md, section 11: only some status codes are answers. After any other one the
@@ -128,6 +130,7 @@ message ClaimTaskResponse {
   repeated bytes inputs = 5;
   string type = 6;
   uint32 max_result_bytes = 7;
+  google.protobuf.Duration lease_duration = 8;
 }
 
 message RenewLeaseRequest {

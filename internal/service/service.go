@@ -33,6 +33,7 @@ type Lease struct {
 	Workflow uint64
 	Task     int
 	Token    uint64
+	Duration time.Duration
 	// Spec is empty if the workflow has been removed since. The lease has ended long before.
 	Spec sched.TaskSpec
 	// Inputs holds the results of the dependencies, in their order.
@@ -190,7 +191,7 @@ func (s *Service) claim(p poll) {
 
 // lease adds the content of the task, which the stored result of a claim is too small for.
 func (s *Service) lease(r sched.Result) Lease {
-	l := Lease{Workflow: r.Workflow, Task: r.Task, Token: r.Token}
+	l := Lease{Workflow: r.Workflow, Task: r.Task, Token: r.Token, Duration: s.scheduler.LeaseDuration()}
 	if w, ok := s.scheduler.Workflow(r.Workflow); ok {
 		l.Spec = w.Tasks[r.Task].TaskSpec
 		for _, dependency := range l.Spec.Dependencies {

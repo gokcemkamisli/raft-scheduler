@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
@@ -208,6 +209,7 @@ func (a schedulerAPI) ClaimTask(ctx context.Context, r *schedulerv1.ClaimTaskReq
 	return &schedulerv1.ClaimTaskResponse{
 		Workflow: l.Workflow, Task: uint32(l.Task), Token: l.Token,
 		Type: l.Spec.Type, Payload: l.Spec.Payload, Inputs: l.Inputs, MaxResultBytes: uint32(l.Spec.MaxResultBytes),
+		LeaseDuration: durationpb.New(l.Duration),
 	}, err
 }
 
