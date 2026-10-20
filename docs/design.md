@@ -168,10 +168,12 @@ synced sector into zeros.
 | `internal/server` | gRPC, metrics, process lifecycle | no | `internal/pb/raft/v1` `internal/pb/scheduler/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |
 | `internal/arch` | Tests that check this table | no | |
-| `client`, `worker` | Public Go libraries | no | |
+| `internal/rpc` | Finds the leader, repeats requests, numbers the commands of a session | no | `internal/pb/scheduler/v1` |
+| `client` | Public library: submits, cancels and reads workflows | no | `internal/pb/scheduler/v1` `internal/rpc` |
+| `worker` | Public library: runs handlers under leases | no | `internal/pb/scheduler/v1` `internal/rpc` |
 | `cmd/sim` | Runs simulations | no | `internal/sim` |
 | `cmd/schedd` | The server | no | `internal/server` |
-| `cmd/schedctl` | The command line client | no | `client` |
+| `cmd/schedctl` | The command line client | no | `client` `internal/pb/scheduler/v1` `internal/rpc` |
 
 `internal/arch` reads this table and fails if a package imports something else from
 this repository, or is missing here. For pure packages it also allows only a short
