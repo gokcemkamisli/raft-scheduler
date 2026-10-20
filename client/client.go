@@ -1,0 +1,175 @@
+// Package client submits workflows to a cluster and reads them.
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
+	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
+)
+
+var (
+	// ErrOutcomeUnknown means that the command was executed once or never. Repeating it could
+	// execute it twice.
+	ErrOutcomeUnknown = rpc.ErrOutcomeUnknown
+	// ErrSessionEnded comes after an hour without a command, or after Close. Without
+	// ErrOutcomeUnknown the command was not executed.
+	ErrSessionEnded = rpc.ErrSessionEnded
+	ErrInvalid      = errors.New("invalid request")
+	ErrNotFound     = errors.New("no such workflow")
+	ErrNotRunning   = errors.New("the workflow has ended")
+	ErrNoRoom       = errors.New("the cluster has no room")
+)
+
+// Client may be used by several goroutines.
+type Client struct {
+	cluster *rpc.Cluster
+}
+
+// New needs the addresses of some members. It does not wait for a connection.
+func New(addresses ...string) (*Client, error) {
+	c, err := rpc.Dial(addresses)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{c}, nil
+}
+
+func (c *Client) Close() error { return c.cluster.Close() }
+
+type Task struct {
+	Type    string // chooses the handler of the worker
+	Payload []byte
+	// Dependencies are positions of earlier tasks. Their results are the inputs of this one.
+	Dependencies   []int
+	MaxAttempts    int
+	MaxResultBytes int
+}
+
+type State string
+
+const (
+	Blocked   State = "blocked" // A dependency has not succeeded yet.
+	Ready     State = "ready"
+	Leased    State = "leased"
+	Backoff   State = "backoff"
+	Running   State = "running"
+	Succeeded State = "succeeded"
+	Failed    State = "failed"
+	Cancelled State = "cancelled"
+)
+
+type Workflow struct {
+	State State // Running, Succeeded, Failed or Cancelled
+	Tasks []TaskStatus
+}
+
+type TaskStatus struct {
+	Task
+	State    State // anything but Running
+	Attempts int
+	Token    uint64 // of the last lease
+	Result   []byte // or the message of the last failure
+}
+
+var workflowStates = map[schedulerv1.WorkflowState]State{
+	schedulerv1.WorkflowState_WORKFLOW_STATE_RUNNING:   Running,
+	schedulerv1.WorkflowState_WORKFLOW_STATE_SUCCEEDED: Succeeded,
+	schedulerv1.WorkflowState_WORKFLOW_STATE_FAILED:    Failed,
+	schedulerv1.WorkflowState_WORKFLOW_STATE_CANCELLED: Cancelled,
+}
+
+var taskStates = map[schedulerv1.TaskState]State{
+	schedulerv1.TaskState_TASK_STATE_BLOCKED:   Blocked,
+	schedulerv1.TaskState_TASK_STATE_READY:     Ready,
+	schedulerv1.TaskState_TASK_STATE_LEASED:    Leased,
+	schedulerv1.TaskState_TASK_STATE_BACKOFF:   Backoff,
+	schedulerv1.TaskState_TASK_STATE_SUCCEEDED: Succeeded,
+	schedulerv1.TaskState_TASK_STATE_FAILED:    Failed,
+	schedulerv1.TaskState_TASK_STATE_CANCELLED: Cancelled,
+}
+
+// Workflow includes every command that was answered before the call.
+func (c *Client) Workflow(ctx context.Context, id uint64) (Workflow, error) {
+	r, err := rpc.Call(ctx, c.cluster, rpc.RequestTime, func(ctx context.Context, m *grpc.ClientConn) (*schedulerv1.GetWorkflowResponse, error) {
+		return schedulerv1.NewSchedulerServiceClient(m).GetWorkflow(ctx, &schedulerv1.GetWorkflowRequest{Workflow: id})
+	})
+	if err != nil {
+		return Workflow{}, public(err)
+	}
+	w := Workflow{State: workflowStates[r.GetState()]}
+	for _, t := range r.GetTasks() {
+		spec := t.GetSpec()
+		task := Task{Type: spec.GetType(), Payload: spec.GetPayload(), MaxAttempts: int(spec.GetMaxAttempts()), MaxResultBytes: int(spec.GetMaxResultBytes())}
+		for _, d := range spec.GetDependencies() {
+			task.Dependencies = append(task.Dependencies, int(d))
+		}
+		w.Tasks = append(w.Tasks, TaskStatus{Task: task, State: taskStates[t.GetState()], Attempts: int(t.GetAttempts()), Token: t.GetToken(), Result: t.GetResult()})
+	}
+	return w, nil
+}
+
+// Session executes each command at most once, however often the library has to send it. It runs
+// one at a time: use several sessions for parallel commands.
+type Session struct {
+	session *rpc.Session
+}
+
+func (c *Client) OpenSession(ctx context.Context) (*Session, error) {
+	s, err := rpc.OpenSession(ctx, c.cluster, schedulerv1.Owner_OWNER_CLIENT)
+	if err != nil {
+		return nil, public(err)
+	}
+	return &Session{s}, nil
+}
+
+func (s *Session) Close(ctx context.Context) error { return public(s.session.Close(ctx)) }
+
+// Submit returns once a majority of the members has stored the workflow.
+func (s *Session) Submit(ctx context.Context, tasks []Task) (id uint64, err error) {
+	request := &schedulerv1.SubmitWorkflowRequest{}
+	for i, t := range tasks {
+		spec := &schedulerv1.TaskSpec{Type: t.Type, Payload: t.Payload, MaxAttempts: uint32(t.MaxAttempts), MaxResultBytes: uint32(t.MaxResultBytes)}
+		if int(spec.GetMaxAttempts()) != t.MaxAttempts || int(spec.GetMaxResultBytes()) != t.MaxResultBytes {
+			return 0, fmt.Errorf("%w: task %d has a limit that is out of range", ErrInvalid, i)
+		}
+		for _, d := range t.Dependencies {
+			if d < 0 || d >= i {
+				return 0, fmt.Errorf("%w: task %d depends on %d, which is not an earlier task", ErrInvalid, i, d)
+			}
+			spec.Dependencies = append(spec.Dependencies, uint32(d))
+		}
+		request.Tasks = append(request.Tasks, spec)
+	}
+	r, err := rpc.Do(ctx, s.session, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.SubmitWorkflowResponse, error) {
+		request.Session, request.Seq = id, seq
+		return m.SubmitWorkflow(ctx, request)
+	})
+	return r.GetWorkflow(), public(err)
+}
+
+// Cancel keeps other workers from starting the tasks. Handlers may still be running after it.
+func (s *Session) Cancel(ctx context.Context, workflow uint64) error {
+	_, err := rpc.Do(ctx, s.session, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.CancelWorkflowResponse, error) {
+		return m.CancelWorkflow(ctx, &schedulerv1.CancelWorkflowRequest{Session: id, Seq: seq, Workflow: workflow})
+	})
+	return public(err)
+}
+
+// public hides the status codes, which are not part of this API.
+func public(err error) error {
+	refusals := map[codes.Code]error{
+		codes.InvalidArgument: ErrInvalid, codes.NotFound: ErrNotFound,
+		codes.FailedPrecondition: ErrNotRunning, codes.ResourceExhausted: ErrNoRoom,
+	}
+	if refusal, ok := refusals[status.Code(err)]; ok {
+		return refusal
+	}
+	return err
+}
