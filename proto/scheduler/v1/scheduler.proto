@@ -1,0 +1,196 @@
+syntax = "proto3";
+
+package scheduler.v1;
+
+option go_package = "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1;schedulerv1";
+
+// See docs/design.md, section 11: only some status codes are answers. After any other one the
+// caller repeats the same request, with the same seq.
+service SchedulerService {
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);
+  rpc CloseSession(CloseSessionRequest) returns (CloseSessionResponse);
+  rpc SubmitWorkflow(SubmitWorkflowRequest) returns (SubmitWorkflowResponse);
+  rpc CancelWorkflow(CancelWorkflowRequest) returns (CancelWorkflowResponse);
+  rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse);
+  // Waits for a task for a while.
+  rpc ClaimTask(ClaimTaskRequest) returns (ClaimTaskResponse);
+  rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);
+  rpc CompleteTask(CompleteTaskRequest) returns (CompleteTaskResponse);
+}
+
+service OperatorService {
+  // Answered by any member, about itself.
+  rpc GetMember(GetMemberRequest) returns (GetMemberResponse);
+  rpc Bootstrap(BootstrapRequest) returns (BootstrapResponse);
+  rpc AddMember(AddMemberRequest) returns (AddMemberResponse);
+  rpc PromoteMember(PromoteMemberRequest) returns (PromoteMemberResponse);
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+  rpc TransferLeadership(TransferLeadershipRequest) returns (TransferLeadershipResponse);
+}
+
+enum Owner {
+  OWNER_UNSPECIFIED = 0;
+  OWNER_CLIENT = 1;
+  OWNER_WORKER = 2;
+}
+
+message OpenSessionRequest {
+  Owner owner = 1;
+}
+
+message OpenSessionResponse {
+  uint64 session = 1;
+}
+
+message CloseSessionRequest {
+  uint64 session = 1;
+}
+
+message CloseSessionResponse {}
+
+message TaskSpec {
+  string type = 1;
+  bytes payload = 2;
+  // Positions of earlier tasks.
+  repeated uint32 dependencies = 3;
+  uint32 max_attempts = 4;
+  uint32 max_result_bytes = 5;
+}
+
+message SubmitWorkflowRequest {
+  uint64 session = 1;
+  uint64 seq = 2;
+  repeated TaskSpec tasks = 3;
+}
+
+message SubmitWorkflowResponse {
+  uint64 workflow = 1;
+}
+
+message CancelWorkflowRequest {
+  uint64 session = 1;
+  uint64 seq = 2;
+  uint64 workflow = 3;
+}
+
+message CancelWorkflowResponse {}
+
+message GetWorkflowRequest {
+  uint64 workflow = 1;
+}
+
+enum WorkflowState {
+  WORKFLOW_STATE_UNSPECIFIED = 0;
+  WORKFLOW_STATE_RUNNING = 1;
+  WORKFLOW_STATE_SUCCEEDED = 2;
+  WORKFLOW_STATE_FAILED = 3;
+  WORKFLOW_STATE_CANCELLED = 4;
+}
+
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_BLOCKED = 1;
+  TASK_STATE_READY = 2;
+  TASK_STATE_LEASED = 3;
+  TASK_STATE_BACKOFF = 4;
+  TASK_STATE_SUCCEEDED = 5;
+  TASK_STATE_FAILED = 6;
+  TASK_STATE_CANCELLED = 7;
+}
+
+message Task {
+  TaskSpec spec = 1;
+  TaskState state = 2;
+  uint32 attempts = 3;
+  // Of the last lease.
+  uint64 token = 4;
+  // Or the error message of the last failed attempt.
+  bytes result = 5;
+}
+
+message GetWorkflowResponse {
+  WorkflowState state = 1;
+  repeated Task tasks = 2;
+}
+
+message ClaimTaskRequest {
+  uint64 session = 1;
+  uint64 seq = 2;
+  repeated string types = 3;
+}
+
+message ClaimTaskResponse {
+  uint64 workflow = 1;
+  uint32 task = 2;
+  uint64 token = 3;
+  bytes payload = 4;
+  // Results of the dependencies, in their order.
+  repeated bytes inputs = 5;
+  string type = 6;
+  uint32 max_result_bytes = 7;
+}
+
+message RenewLeaseRequest {
+  uint64 session = 1;
+  uint64 seq = 2;
+  uint64 token = 3;
+}
+
+message RenewLeaseResponse {}
+
+message CompleteTaskRequest {
+  uint64 session = 1;
+  uint64 seq = 2;
+  uint64 token = 3;
+  bool success = 4;
+  // Or an error message.
+  bytes result = 5;
+}
+
+message CompleteTaskResponse {}
+
+message GetMemberRequest {}
+
+message Member {
+  uint64 id = 1;
+  string address = 2;
+  bool learner = 3;
+}
+
+message GetMemberResponse {
+  uint64 id = 1;
+  // 0 if the member belongs to none.
+  uint64 cluster = 2;
+  bool leading = 3;
+  uint64 term = 4;
+  uint64 commit_index = 5;
+  uint64 last_applied = 6;
+  repeated Member members = 7;
+}
+
+message BootstrapRequest {}
+
+message BootstrapResponse {}
+
+message AddMemberRequest {
+  uint64 id = 1;
+  string address = 2;
+}
+
+message AddMemberResponse {}
+
+message PromoteMemberRequest {
+  uint64 id = 1;
+}
+
+message PromoteMemberResponse {}
+
+message RemoveMemberRequest {
+  uint64 id = 1;
+}
+
+message RemoveMemberResponse {}
+
+message TransferLeadershipRequest {}
+
+message TransferLeadershipResponse {}

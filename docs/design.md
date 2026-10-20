@@ -164,7 +164,8 @@ synced sector into zeros.
 | `internal/service` | Serves clients and workers: commands, waiting claims, timers; shared by production and simulation | no | `internal/raft` `internal/replica` `internal/session` `internal/sched` `internal/timer` |
 | `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/pb/raft/v1` | Generated from `proto/` | no | |
-| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/pb/raft/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
+| `internal/pb/scheduler/v1` | Generated from `proto/` | no | |
+| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/pb/raft/v1` `internal/pb/scheduler/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |
 | `internal/arch` | Tests that check this table | no | |
 | `client`, `worker` | Public Go libraries | no | |
@@ -507,7 +508,7 @@ A request on the leader is encoded as a log entry. The replica remembers
   request gets `Unknown`, like every request whose fate the member cannot tell.
 
 Losing leadership answers all waiting requests with `Unknown`. A follower answers
-`NotLeader` with the leader's address if it knows it.
+`NotLeader`.
 
 Requests are validated before they are proposed. `Apply` is nevertheless total:
 any byte string gives a result, never a panic. A command that panicked would
@@ -1186,9 +1187,23 @@ test, so the museum cannot rot unnoticed.
 
 - **Raft transport**: one gRPC stream per direction and peer, with a bounded queue.
   When the queue is full, messages are dropped. Raft already handles loss.
-- **Client API**: unary calls. Clients try members until one is the leader.
-- **Back pressure**: the replica's inbox and the uncommitted part of the log are
-  bounded. Beyond that, requests are refused before they are proposed.
+- **Client API**: unary calls. Clients try members until one is the leader. There are only
+  a few members, so an answer does not say which one leads. The codes below are answers.
+  Every other one, also from gRPC itself, says nothing about the request, and the caller
+  repeats it unchanged.
+
+  | Code | Meaning |
+  |------|---------|
+  | `InvalidArgument` | the request breaks a limit |
+  | `NotFound` | no such workflow |
+  | `FailedPrecondition` | the workflow or lease has ended, or a change does not fit the members |
+  | `ResourceExhausted` | no room for the workflow or session |
+  | `Aborted` | the session has ended or has run a later command |
+
+- **Back pressure**: the requests that wait for an answer are bounded, by number and by
+  bytes. Beyond that, they are refused before they are proposed. A request counts until its
+  entry is applied or lost, also after its caller has gone, so this bounds the uncommitted
+  part of the log too.
 - **Shutdown**: stop accepting requests, transfer leadership, finish the turn,
   exit. Skipping this is safe; it only shortens the interruption.
 - **Metrics**: Prometheus text format, written with the standard library.

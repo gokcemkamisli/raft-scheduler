@@ -8,12 +8,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
 
 	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
+	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/replica"
 	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
@@ -55,6 +57,8 @@ type Server struct {
 	started  time.Time
 	inputs   chan func() error
 	stopped  chan struct{}
+
+	requests, requestBytes atomic.Int64 // that wait for an answer
 
 	member *member // nil if it belongs to no cluster; only for the loop
 }
@@ -231,6 +235,8 @@ func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
 // Register adds the services of the member to a gRPC server.
 func (s *Server) Register(g *grpc.Server) {
 	raftv1.RegisterRaftServiceServer(g, receiver{receive: s.receive})
+	schedulerv1.RegisterSchedulerServiceServer(g, schedulerAPI{Server: s})
+	schedulerv1.RegisterOperatorServiceServer(g, operatorAPI{Server: s})
 }
 
 func (s *Server) receive(r *raftv1.SendRequest) error {
