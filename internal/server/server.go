@@ -62,11 +62,15 @@ type Server struct {
 
 	requests, requestBytes atomic.Int64 // that wait for an answer
 
-	member *member // nil if it belongs to no cluster; only for the loop
+	// Only for the loop:
+	member   *member // nil if it belongs to no cluster
+	turns    int
+	turnTime time.Duration
 }
 
 type member struct {
 	*service.Service
+	scheduler *sched.Scheduler
 	raft      *raft.Raft
 	replica   *replica.Replica
 	transport *transport
@@ -133,7 +137,7 @@ func (s *Server) start() error {
 	sessions := session.New(s.Sessions, scheduler)
 	sessions.Restore(recovered.Snapshot.State)
 	ctx, stop := context.WithCancel(context.Background())
-	m := &member{raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address), stop: stop}
+	m := &member{scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address), stop: stop}
 	m.replica = replica.New(replica.Options{CompactBytes: compactBytes, KeepEntries: keepEntries}, core, log, m.transport, sessions)
 	m.Service = service.New(m.replica, sessions, scheduler, s.PollTime)
 	s.member = m
@@ -242,9 +246,12 @@ func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
 	for _, m := range s.member.raft.Configuration().Members {
 		s.member.transport.learn(m.ID, m.Address)
 	}
-	if err := s.member.EndTurn(s.now()); err != nil {
+	begun := s.now()
+	if err := s.member.EndTurn(begun); err != nil {
 		return err
 	}
+	s.turns++
+	s.turnTime += s.now() - begun
 	if after := s.member.raft.Status(); after.Role != before.Role && (after.Role == raft.Leader || before.Role == raft.Leader) {
 		s.Log.Info("role changed", "role", after.Role, "term", after.CurrentTerm, "commit", after.CommitIndex)
 	}

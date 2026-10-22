@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +159,22 @@ func TestRefusalsHaveCodes(t *testing.T) {
 
 	_, err = newProcess(t).dial(t).GetWorkflow(ctx, &schedulerv1.GetWorkflowRequest{})
 	wantCode(t, "a member without a cluster", err, codes.Unavailable)
+}
+
+func TestMetrics(t *testing.T) {
+	p, c := newLeader(t)
+	client := openSession(t, c, schedulerv1.Owner_OWNER_CLIENT)
+	tasks := []*schedulerv1.TaskSpec{{Type: "a", MaxAttempts: 1}, {Type: "a", MaxAttempts: 1}}
+	if _, err := c.SubmitWorkflow(t.Context(), &schedulerv1.SubmitWorkflowRequest{Session: client, Seq: 1, Tasks: tasks}); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	for _, want := range []string{"# TYPE schedd_leader gauge\nschedd_leader 1\n", "\nschedd_workflows 1\n", "\nschedd_ready_tasks 2\n"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%q is missing in\n%s", want, w.Body)
+		}
+	}
 }
 
 func TestLimitsReturnToZero(t *testing.T) {

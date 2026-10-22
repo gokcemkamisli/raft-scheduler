@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -35,6 +36,7 @@ type transport struct {
 	address string // of this member
 	context context.Context
 	running sync.WaitGroup
+	dropped atomic.Uint64
 
 	mu        sync.Mutex
 	addresses map[raft.MemberID]string
@@ -84,6 +86,7 @@ func (t *transport) Send(m raft.Message) {
 	select {
 	case p.queue <- m:
 	default:
+		t.dropped.Add(1)
 	}
 }
 

@@ -137,6 +137,19 @@ type Scheduler struct {
 	newTimers []Timer
 }
 
+// Stats are numbers for operators.
+type Stats struct {
+	Workflows, Ready, Leased, Bytes int
+}
+
+func (s *Scheduler) Stats() Stats {
+	stats := Stats{Workflows: len(s.workflows), Leased: len(s.leases), Bytes: s.used}
+	for _, taskType := range slices.Sorted(maps.Keys(s.ready)) {
+		stats.Ready += len(s.ready[taskType])
+	}
+	return stats
+}
+
 func (s *Scheduler) LeaseDuration() time.Duration { return s.settings.LeaseDuration }
 
 func New(s Settings) *Scheduler {
