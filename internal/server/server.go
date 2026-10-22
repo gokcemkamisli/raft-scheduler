@@ -79,6 +79,9 @@ type member struct {
 
 // New opens the data directory and locks it against other processes.
 func New(c Config) (*Server, error) {
+	if c.Timing.HeartbeatInterval < time.Millisecond || c.Timing.ElectionTimeout < 2*c.Timing.HeartbeatInterval {
+		return nil, fmt.Errorf("bad timing %+v: a follower must be able to miss a heartbeat", c.Timing)
+	}
 	s := &Server{Config: c, started: time.Now(), inputs: make(chan func() error, waitingInputs), stopped: make(chan struct{})}
 	if err := os.MkdirAll(string(s.state()), 0o700); err != nil {
 		return nil, err

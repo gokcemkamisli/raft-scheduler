@@ -183,6 +183,13 @@ func TestDirectoryIsLocked(t *testing.T) {
 	}
 }
 
+func TestTimingWithoutRoomForALostHeartbeatIsRefused(t *testing.T) {
+	timing := raft.Timing{ElectionTimeout: time.Second, HeartbeatInterval: 600 * time.Millisecond}
+	if _, err := New(Config{Dir: t.TempDir(), Timing: timing}); err == nil {
+		t.Errorf("%+v was accepted", timing)
+	}
+}
+
 func TestInterruptedBootstrapIsFinished(t *testing.T) {
 	p := newProcess(t)
 	if err := inLoop(p, func() error { return p.create(1, raft.Member{ID: p.identity.Member, Address: p.Address}) }); err != nil {

@@ -172,7 +172,7 @@ synced sector into zeros.
 | `client` | Public library: submits, cancels and reads workflows | no | `internal/pb/scheduler/v1` `internal/rpc` |
 | `worker` | Public library: runs handlers under leases | no | `internal/pb/scheduler/v1` `internal/rpc` |
 | `cmd/sim` | Runs simulations | no | `internal/sim` |
-| `cmd/schedd` | The server | no | `internal/server` |
+| `cmd/schedd` | The server | no | `internal/server` `internal/session` `internal/sched` |
 | `cmd/schedctl` | The command line client | no | `client` `internal/pb/scheduler/v1` `internal/rpc` |
 
 `internal/arch` reads this table and fails if a package imports something else from
