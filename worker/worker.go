@@ -1,0 +1,170 @@
+// Package worker runs the tasks of a cluster.
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
+	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
+)
+
+// Handler runs one attempt of a task. The context ends once the lease seems lost. That only saves
+// work: another worker may already run the same task. Pass the token to every resource that the
+// handler writes to, and let the resource refuse a token lower than one it has seen.
+type Handler func(ctx context.Context, t Task) (result []byte, err error)
+
+type Task struct {
+	Workflow uint64
+	Position int
+	Token    uint64 // higher than the token of every earlier attempt
+	Payload  []byte
+	Inputs   [][]byte // results of the dependencies, in their order
+}
+
+type Config struct {
+	Addresses []string           // of some members
+	Handlers  map[string]Handler // by task type
+	Slots     int                // tasks at the same time
+}
+
+// Run works until the context ends, then finishes the tasks that have begun. It returns an error if
+// the cluster refuses to give it tasks.
+func Run(ctx context.Context, c Config) error {
+	if len(c.Handlers) == 0 || c.Slots < 1 {
+		return errors.New("a worker needs handlers and slots")
+	}
+	cluster, err := rpc.Dial(c.Addresses)
+	if err != nil {
+		return err
+	}
+	defer cluster.Close() //nolint:errcheck // every answer has arrived
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var slots sync.WaitGroup
+	for range c.Slots {
+		slots.Go(func() {
+			s := &slot{cluster: cluster, handlers: c.Handlers}
+			if err := s.run(ctx); ctx.Err() == nil {
+				cancel(fmt.Errorf("claiming a task: %w", err))
+			}
+			s.close()
+		})
+	}
+	slots.Wait()
+	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return nil
+}
+
+// slot does one thing at a time: claim, renew while the handler runs, complete.
+type slot struct {
+	cluster  *rpc.Cluster
+	handlers map[string]Handler
+	session  *rpc.Session // nil before the first command and after the session has ended
+}
+
+func (s *slot) run(ctx context.Context) error {
+	var types []string
+	for t := range s.handlers {
+		types = append(types, t)
+	}
+	slices.Sort(types)
+	for {
+		lease, err := do(ctx, s, rpc.ClaimTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.ClaimTaskResponse, error) {
+			return m.ClaimTask(ctx, &schedulerv1.ClaimTaskRequest{Session: id, Seq: seq, Types: types})
+		})
+		if err != nil {
+			return err
+		}
+		if handler, ok := s.handlers[lease.GetType()]; ok { // Else the workflow has been removed.
+			s.execute(ctx, handler, lease)
+		}
+	}
+}
+
+func (s *slot) execute(ctx context.Context, handler Handler, l *schedulerv1.ClaimTaskResponse) {
+	duration, background := l.GetLeaseDuration().AsDuration(), context.WithoutCancel(ctx)
+	leased, lose := context.WithCancel(background)
+	running, finish := context.WithCancel(background)
+	var result []byte
+	var err error
+	go func() {
+		defer finish()
+		result, err = handler(leased, Task{Workflow: l.GetWorkflow(), Position: int(l.GetTask()), Token: l.GetToken(), Payload: l.GetPayload(), Inputs: l.GetInputs()})
+	}()
+	s.renew(running, l.GetToken(), duration)
+	lose()
+	<-running.Done()
+
+	limit := int(l.GetMaxResultBytes())
+	if err == nil && len(result) > limit {
+		err = fmt.Errorf("the result has %d bytes, more than %d", len(result), limit)
+	}
+	if err != nil {
+		result = []byte(err.Error())
+		result = result[:min(len(result), limit)]
+	}
+	patient, cancel := context.WithCancel(background)
+	defer cancel()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(duration, cancel) })()
+	//nolint:errcheck // After a refusal another attempt decides about the task.
+	do(patient, s, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.CompleteTaskResponse, error) {
+		return m.CompleteTask(ctx, &schedulerv1.CompleteTaskRequest{Session: id, Seq: seq, Token: l.GetToken(), Success: err == nil, Result: result})
+	})
+}
+
+// renew returns when the handler has returned or the lease seems lost.
+func (s *slot) renew(running context.Context, token uint64, duration time.Duration) {
+	for expiry := time.Now().Add(duration); ; {
+		select {
+		case <-running.Done():
+			return
+		case <-time.After(duration / 3):
+		}
+		sent := time.Now()
+		ctx, cancel := context.WithDeadline(running, expiry)
+		_, err := do(ctx, s, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.RenewLeaseResponse, error) {
+			return m.RenewLease(ctx, &schedulerv1.RenewLeaseRequest{Session: id, Seq: seq, Token: token})
+		})
+		cancel()
+		if err != nil {
+			return
+		}
+		expiry = sent.Add(duration)
+	}
+}
+
+func (s *slot) close() {
+	if s.session == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	s.session.Close(ctx) //nolint:errcheck // Otherwise it expires.
+}
+
+// do continues in a new session when the old one has ended. Unlike a client, a worker may repeat
+// its commands there, because the token of the lease already keeps them from working twice.
+func do[T any](ctx context.Context, s *slot, limit time.Duration, command func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (T, error)) (T, error) {
+	for {
+		if s.session == nil {
+			session, err := rpc.OpenSession(ctx, s.cluster, schedulerv1.Owner_OWNER_WORKER)
+			if err != nil {
+				var none T
+				return none, err
+			}
+			s.session = session
+		}
+		value, err := rpc.Do(ctx, s.session, limit, command)
+		if !errors.Is(err, rpc.ErrSessionEnded) {
+			return value, err
+		}
+		s.session = nil
+	}
+}
