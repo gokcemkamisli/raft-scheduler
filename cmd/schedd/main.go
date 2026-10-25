@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,6 +39,7 @@ func run() error {
 	flag.DurationVar(&c.Sessions.Timeout, "session-timeout", c.Sessions.Timeout, "for a new cluster only")
 	flag.Parse()
 	if c.Dir == "" || c.Address == "" || flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "-data and -address are required, other arguments (%q) are not allowed\n", flag.Args())
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -54,8 +56,12 @@ func run() error {
 	if *metrics != "" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /metrics", s)
-		h := &http.Server{Addr: *metrics, Handler: mux, ReadHeaderTimeout: time.Second}
-		go func() { slog.Error("no metrics", "error", h.ListenAndServe()) }()
+		h := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+		l, err := net.Listen("tcp", *metrics)
+		if err != nil {
+			return err
+		}
+		go func() { slog.Error("no more metrics", "error", h.Serve(l)) }()
 	}
 	return s.Run(ctx, l)
 }

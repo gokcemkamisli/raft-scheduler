@@ -33,9 +33,13 @@ const usage = `Usage: schedctl [flags] command
   member remove <id>
   member replace <old id> <address>   remove, add and promote
   transfer                            let another member lead
-  submit <file>                       submit a workflow, a JSON list of tasks; - is stdin
+  submit <file>                       submit a workflow; - is stdin
   get <workflow>
   cancel <workflow>
+
+A workflow is a JSON list of tasks. Dependencies are positions of earlier tasks:
+  [{"type": "load", "payload": "a.csv"},
+   {"type": "sum", "dependencies": [0], "max_attempts": 3, "max_result_bytes": 1024}]
 
 Flags:
 `
@@ -102,26 +106,28 @@ func withID(text string, f func(uint64) error) error {
 	return f(id)
 }
 
-// describe asks the process at an address about itself.
-func describe(ctx context.Context, address string) (*schedulerv1.GetMemberResponse, error) {
+func callAddress[T any](ctx context.Context, address string, request func(context.Context, schedulerv1.OperatorServiceClient) (T, error)) (T, error) {
 	c, err := rpc.Dial([]string{address})
 	if err != nil {
-		return nil, err
+		var none T
+		return none, err
 	}
 	defer c.Close() //nolint:errcheck // the answer has arrived
-	return rpc.Call(ctx, c, rpc.RequestTime, func(ctx context.Context, m *grpc.ClientConn) (*schedulerv1.GetMemberResponse, error) {
-		return schedulerv1.NewOperatorServiceClient(m).GetMember(ctx, &schedulerv1.GetMemberRequest{})
+	return rpc.Call(ctx, c, rpc.RequestTime, func(ctx context.Context, m *grpc.ClientConn) (T, error) {
+		return request(ctx, schedulerv1.NewOperatorServiceClient(m))
+	})
+}
+
+// describe asks the process at an address about itself.
+func describe(ctx context.Context, address string) (*schedulerv1.GetMemberResponse, error) {
+	return callAddress(ctx, address, func(ctx context.Context, c schedulerv1.OperatorServiceClient) (*schedulerv1.GetMemberResponse, error) {
+		return c.GetMember(ctx, &schedulerv1.GetMemberRequest{})
 	})
 }
 
 func bootstrap(ctx context.Context, address string) error {
-	c, err := rpc.Dial([]string{address})
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck // the answer has arrived
-	_, err = rpc.Call(ctx, c, rpc.RequestTime, func(ctx context.Context, m *grpc.ClientConn) (*schedulerv1.BootstrapResponse, error) {
-		return schedulerv1.NewOperatorServiceClient(m).Bootstrap(ctx, &schedulerv1.BootstrapRequest{})
+	_, err := callAddress(ctx, address, func(ctx context.Context, c schedulerv1.OperatorServiceClient) (*schedulerv1.BootstrapResponse, error) {
+		return c.Bootstrap(ctx, &schedulerv1.BootstrapRequest{})
 	})
 	return err
 }

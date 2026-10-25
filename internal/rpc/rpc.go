@@ -5,6 +5,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -91,6 +92,7 @@ func Call[T any](ctx context.Context, c *Cluster, limit time.Duration, request f
 			c.leader.Store(member)
 			return value, err
 		}
+		err = fmt.Errorf("%s: %w", c.members[member].Target(), err)
 		if (n+1)%int64(len(c.members)) == 0 { // Nobody leads. An election takes a moment.
 			select {
 			case <-ctx.Done():

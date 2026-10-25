@@ -111,6 +111,7 @@ func (s *Server) open() error {
 		return err
 	}
 	s.identity = id
+	s.Log.Info("data directory opened", "member", id.Member, "cluster", id.Cluster, "directory", s.Dir, "address", s.Address)
 	err = s.start()
 	if errors.Is(err, store.ErrNew) {
 		return nil
@@ -126,7 +127,7 @@ func (s *Server) start() error {
 	}
 	if s.identity.Cluster == 0 { // The process stopped in the middle of Bootstrap.
 		if !recovered.Snapshot.Configuration.IsVoter(s.identity.Member) {
-			return fmt.Errorf("%s holds the state of another member", s.Dir)
+			return fmt.Errorf("%s holds the state of %v, not of member %d", s.Dir, recovered.Snapshot.Configuration.Members, s.identity.Member)
 		}
 		if err := s.bind(uint64(s.identity.Member)); err != nil {
 			return err
@@ -283,8 +284,11 @@ func (s *Server) step(cluster uint64, address string, m raft.Message) error {
 			return err
 		}
 	}
+	if s.identity.Cluster == 0 {
+		return nil
+	}
 	if cluster != s.identity.Cluster {
-		s.Log.Warn("message of another cluster", "from", m.From, "address", address, "cluster", cluster)
+		s.Log.Warn("message of another cluster", "from", m.From, "address", address, "cluster", cluster, "own cluster", s.identity.Cluster)
 		return nil
 	}
 	if s.member == nil {
