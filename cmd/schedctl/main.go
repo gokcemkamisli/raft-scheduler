@@ -171,6 +171,13 @@ func (o operator) add(ctx context.Context, address string) (id uint64, err error
 		return 0, fmt.Errorf("asking %s for its ID: %w", address, err)
 	}
 	id = m.GetId()
+	l, err := o.leader(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if m.GetCluster() != 0 && m.GetCluster() != l.GetCluster() {
+		return 0, fmt.Errorf("%s belongs to another cluster; only a new data directory can join this one", address)
+	}
 	err = o.change(ctx, func(ctx context.Context, c schedulerv1.OperatorServiceClient) error {
 		_, err := c.AddMember(ctx, &schedulerv1.AddMemberRequest{Id: id, Address: address})
 		return err

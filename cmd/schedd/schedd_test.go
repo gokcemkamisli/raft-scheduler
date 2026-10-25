@@ -134,13 +134,18 @@ func (c cluster) addresses() (all []string) {
 
 func (c cluster) schedctl(t *testing.T, args ...string) string {
 	t.Helper()
-	command := exec.Command(filepath.Join(binaries, "schedctl"), append([]string{"-members", strings.Join(c.addresses(), ",")}, args...)...)
-	command.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0") // It is 1 s by default.
-	out, err := command.CombinedOutput()
+	out, err := c.trySchedctl(args...)
 	if err != nil {
 		t.Fatalf("schedctl %v: %v\n%s", args, err, out)
 	}
-	return string(out)
+	return out
+}
+
+func (c cluster) trySchedctl(args ...string) (string, error) {
+	command := exec.Command(filepath.Join(binaries, "schedctl"), append([]string{"-members", strings.Join(c.addresses(), ",")}, args...)...)
+	command.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0") // It is 1 s by default.
+	out, err := command.CombinedOutput()
+	return string(out), err
 }
 
 // leader waits for one with a higher term than a former one.
@@ -354,6 +359,10 @@ func TestSchedctl(t *testing.T) {
 	lost := c[0]
 	if lost == leader {
 		lost = c[1]
+	}
+	stranger := newCluster(t, 1)[0]
+	if out, err := c.trySchedctl("member", "add", stranger.address); err == nil || !strings.Contains(out, "another cluster") {
+		t.Errorf("adding a member of another cluster: %v\n%s", err, out)
 	}
 	old := fmt.Sprint(lost.status().GetId())
 	replacement := newMember(t)
