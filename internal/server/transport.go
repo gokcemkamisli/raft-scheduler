@@ -11,25 +11,17 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/backoff"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/keepalive"
 
 	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
+	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
 )
 
 const (
 	queuedMessages = 256
 	reconnectAfter = 100 * time.Millisecond
-	// connectTimeout decides how soon a member is reached again after a partition.
-	connectTimeout = time.Second
-	// idleTimeout ends the connection to a member that was removed. Heartbeats keep the others.
+	// idleTimeout ends the attempts to reach a member that was removed. Heartbeats keep the others.
 	idleTimeout = time.Minute
-	// A partition can leave a connection that swallows everything. keepaliveTime is the
-	// shortest that gRPC allows.
-	keepaliveTime    = 10 * time.Second
-	keepaliveTimeout = 2 * time.Second
 )
 
 // transport sends messages to other members. It drops them if a member is slower than the load,
@@ -117,10 +109,7 @@ func (t *transport) forget(id raft.MemberID, p *peer) {
 
 // stream sends what is queued over one connection. It returns nil once the peer is idle.
 func (t *transport) stream(ctx context.Context, p *peer) error {
-	connection, err := grpc.NewClient(p.address,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig, MinConnectTimeout: connectTimeout}),
-		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: keepaliveTime, Timeout: keepaliveTimeout}))
+	connection, err := rpc.Connect(p.address)
 	if err != nil {
 		return err
 	}

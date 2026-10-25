@@ -165,7 +165,7 @@ synced sector into zeros.
 | `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/pb/raft/v1` | Generated from `proto/` | no | |
 | `internal/pb/scheduler/v1` | Generated from `proto/` | no | |
-| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/pb/raft/v1` `internal/pb/scheduler/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
+| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/rpc` `internal/pb/raft/v1` `internal/pb/scheduler/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |
 | `internal/arch` | Tests that check this table | no | |
 | `internal/rpc` | Finds the leader, repeats requests, numbers the commands of a session | no | `internal/pb/scheduler/v1` |

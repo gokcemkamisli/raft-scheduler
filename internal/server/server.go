@@ -20,6 +20,7 @@ import (
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/replica"
+	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
 	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 	"github.com/gokcemkamisli/raft-scheduler/internal/service"
 	"github.com/gokcemkamisli/raft-scheduler/internal/session"
@@ -178,7 +179,10 @@ func (s *Server) bootstrap() error {
 
 // Run serves at the listener until the context ends or the disk fails.
 func (s *Server) Run(ctx context.Context, l net.Listener) error {
-	g := grpc.NewServer(grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: keepaliveTime / 2, PermitWithoutStream: true}))
+	g := grpc.NewServer(
+		// The poll of a worker that is cut off must end, or it would take tasks.
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: rpc.KeepaliveTime, Timeout: rpc.KeepaliveTimeout}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: rpc.KeepaliveTime / 2, PermitWithoutStream: true}))
 	raftv1.RegisterRaftServiceServer(g, receiver{receive: s.receive})
 	schedulerv1.RegisterSchedulerServiceServer(g, schedulerAPI{Server: s})
 	schedulerv1.RegisterOperatorServiceServer(g, operatorAPI{Server: s})

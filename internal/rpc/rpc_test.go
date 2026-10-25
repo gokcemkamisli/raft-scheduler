@@ -91,6 +91,65 @@ func TestCommandKeepsItsNumberUntilItIsAnswered(t *testing.T) {
 	}
 }
 
+func TestCallLeavesAMemberThatDoesNotAnswer(t *testing.T) {
+	c, err := Dial([]string{"127.0.0.1:1", "127.0.0.1:2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // it was never used
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	calls := 0
+	_, err = Call(ctx, c, 50*time.Millisecond, func(ctx context.Context, _ *grpc.ClientConn) (int, error) {
+		if calls++; calls == 1 {
+			<-ctx.Done()
+			return 0, status.FromContextError(ctx.Err()).Err()
+		}
+		return calls, nil
+	})
+	if err != nil || calls != 2 {
+		t.Errorf("%d calls, %v", calls, err)
+	}
+}
+
+func TestWaitingCommandRespectsItsDeadline(t *testing.T) {
+	first, a := start(t, codes.Unavailable)
+	s := open(t, a)
+	busy, cancelBusy := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		cancelWorkflow(busy, s) //nolint:errcheck // it is given up
+	}()
+	for { // until the first command runs
+		first.mu.Lock()
+		n := len(first.seqs)
+		first.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := cancelWorkflow(ctx, s); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrOutcomeUnknown) {
+		t.Errorf("a command that was never sent: %v", err)
+	}
+	cancelBusy()
+	<-ended
+}
+
+func TestNamesAreLeftToTheOperatingSystem(t *testing.T) {
+	c, err := Connect("schedd-0.schedd:7000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // it was never used
+	if c.Target() != "passthrough:///schedd-0.schedd:7000" {
+		t.Errorf("target %q would make gRPC look for a TXT record", c.Target())
+	}
+}
+
 func TestCallPassesOverADeadMember(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

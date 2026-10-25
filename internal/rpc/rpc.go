@@ -9,7 +9,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
-	"sync"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -29,7 +29,13 @@ const (
 	// ClaimTime is longer than a member lets a claim wait.
 	ClaimTime = time.Minute
 
-	pause = 50 * time.Millisecond
+	// KeepaliveTime is the shortest that gRPC allows. A partition can leave a connection that
+	// swallows everything.
+	KeepaliveTime    = 10 * time.Second
+	KeepaliveTimeout = 2 * time.Second
+
+	pause  = 50 * time.Millisecond
+	scheme = "passthrough:///"
 )
 
 var (
@@ -49,20 +55,27 @@ func Dial(addresses []string) (*Cluster, error) {
 	}
 	c := &Cluster{}
 	for _, a := range addresses {
-		connection, err := grpc.NewClient(a,
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
-			grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32)),
-			grpc.WithConnectParams(grpc.ConnectParams{
-				Backoff:           backoff.Config{BaseDelay: pause, Multiplier: 2, Jitter: 0.2, MaxDelay: time.Second},
-				MinConnectTimeout: RequestTime,
-			}),
-			grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 10 * time.Second, Timeout: 2 * time.Second}))
+		connection, err := Connect(a)
 		if err != nil {
 			return nil, errors.Join(err, c.Close())
 		}
 		c.members = append(c.members, connection)
 	}
 	return c, nil
+}
+
+// Connect is the only way in which processes of this project connect. The scheme leaves name lookups
+// to the operating system: gRPC asks for more records, which takes 10 s in Kubernetes, and it may
+// keep the address of a pod that has moved for 30 s.
+func Connect(address string) (*grpc.ClientConn, error) {
+	return grpc.NewClient(scheme+address,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32)),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff:           backoff.Config{BaseDelay: pause, Multiplier: 2, Jitter: 0.2, MaxDelay: time.Second},
+			MinConnectTimeout: time.Second, // An attempt that began during a partition must not outlive it for long.
+		}),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: KeepaliveTime, Timeout: KeepaliveTimeout}))
 }
 
 func (c *Cluster) Close() error {
@@ -92,7 +105,7 @@ func Call[T any](ctx context.Context, c *Cluster, limit time.Duration, request f
 			c.leader.Store(member)
 			return value, err
 		}
-		err = fmt.Errorf("%s: %w", c.members[member].Target(), err)
+		err = fmt.Errorf("%s: %w", strings.TrimPrefix(c.members[member].Target(), scheme), err)
 		if (n+1)%int64(len(c.members)) == 0 { // Nobody leads. An election takes a moment.
 			select {
 			case <-ctx.Done():
@@ -109,8 +122,8 @@ type Session struct {
 	cluster *Cluster
 	id      uint64
 
-	mu  sync.Mutex
-	seq uint64
+	running chan struct{} // holds a value while a command runs
+	seq     uint64
 }
 
 func OpenSession(ctx context.Context, c *Cluster, owner schedulerv1.Owner) (*Session, error) {
@@ -120,7 +133,7 @@ func OpenSession(ctx context.Context, c *Cluster, owner schedulerv1.Owner) (*Ses
 	if err != nil {
 		return nil, err
 	}
-	return &Session{cluster: c, id: r.GetSession()}, nil
+	return &Session{cluster: c, id: r.GetSession(), running: make(chan struct{}, 1)}, nil
 }
 
 func (s *Session) Close(ctx context.Context) error {
@@ -133,8 +146,13 @@ func (s *Session) Close(ctx context.Context) error {
 // Do runs one command, which must use the given session and seq. ErrOutcomeUnknown can come
 // together with ErrSessionEnded.
 func Do[T any](ctx context.Context, s *Session, limit time.Duration, command func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (T, error)) (T, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	select {
+	case s.running <- struct{}{}:
+		defer func() { <-s.running }()
+	case <-ctx.Done():
+		var none T
+		return none, ctx.Err()
+	}
 	s.seq++
 	attempts := 0
 	value, err := Call(ctx, s.cluster, limit, func(ctx context.Context, m *grpc.ClientConn) (T, error) {
