@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -55,6 +56,7 @@ type Service struct {
 }
 
 type poll struct {
+	context      context.Context
 	session, seq uint64
 	types        []string
 	deadline     time.Duration
@@ -91,12 +93,13 @@ func (s *Service) Do(id, seq uint64, command []byte, done func(sched.Result, err
 	})
 }
 
-func (s *Service) Claim(now time.Duration, id, seq uint64, types []string, done func(Lease, error)) {
+// Claim gives no lease to a caller that has gone.
+func (s *Service) Claim(ctx context.Context, now time.Duration, id, seq uint64, types []string, done func(Lease, error)) {
 	if sched.ValidateTypes(types) != nil {
 		done(Lease{}, ErrInvalid) // It would wait forever.
 		return
 	}
-	s.polls = append(s.polls, poll{id, seq, types, now + s.pollTime, done})
+	s.polls = append(s.polls, poll{ctx, id, seq, types, now + s.pollTime, done})
 }
 
 // Workflow includes every command that was answered before the call.
@@ -141,6 +144,8 @@ func (s *Service) proposeClaims(now time.Duration) (proposed bool) {
 		switch {
 		case !leading:
 			p.done(Lease{}, raft.ErrNotLeader)
+		case p.context.Err() != nil:
+			p.done(Lease{}, ErrPollAgain)
 		// A settled claim needs no task. Whether a session has ended is for the log to decide:
 		// this member may not know yet that it was opened.
 		case s.sessions.Settled(p.session, p.seq) || s.canClaim(p.types):

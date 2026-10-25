@@ -37,9 +37,9 @@ func (p *process) dial(t *testing.T) apiClient {
 }
 
 // newLeader is a cluster of one member that already leads.
-func newLeader(t *testing.T) (*process, apiClient) {
+func newLeader(t *testing.T, changes ...func(*Config)) (*process, apiClient) {
 	t.Helper()
-	p := newProcess(t)
+	p := newProcess(t, changes...)
 	c := p.dial(t)
 	if _, err := c.Bootstrap(t.Context(), &schedulerv1.BootstrapRequest{}); err != nil {
 		t.Fatal(err)
@@ -188,6 +188,29 @@ func TestClaimThatFollowersCouldNotReceiveIsRefused(t *testing.T) {
 	_, err = c.AddMember(t.Context(), &schedulerv1.AddMemberRequest{Id: 5, Address: strings.Repeat("x", 4<<20-20)})
 	wantCode(t, "an address of 4 MiB", err, codes.InvalidArgument)
 }
+
+func TestTaskDoesNotGoToACallerThatHasGone(t *testing.T) {
+	p, c := newLeader(t, func(c *Config) { c.PollTime = time.Hour })
+	gone, live := openSession(t, c, schedulerv1.Owner_OWNER_WORKER), openSession(t, c, schedulerv1.Owner_OWNER_WORKER)
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		c.ClaimTask(ctx, &schedulerv1.ClaimTaskRequest{Session: gone, Seq: 1, Types: []string{"a"}}) //nolint:errcheck // it is given up
+	}()
+	eventually(t, "the claim to wait", func() bool { return p.requests.Load() == 1 })
+	cancel()
+	<-ended
+	eventually(t, "the claim to be dropped", func() bool { return p.requests.Load() == 0 })
+
+	client := openSession(t, c, schedulerv1.Owner_OWNER_CLIENT)
+	if _, err := c.SubmitWorkflow(t.Context(), &schedulerv1.SubmitWorkflowRequest{Session: client, Seq: 1, Tasks: []*schedulerv1.TaskSpec{{Type: "a", MaxAttempts: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ClaimTask(t.Context(), &schedulerv1.ClaimTaskRequest{Session: live, Seq: 1, Types: []string{"a"}}); err != nil {
+		t.Errorf("the live worker gets no task: %v", err)
+	}
+}
 func TestLimitsReturnToZero(t *testing.T) {
 	p, c := newLeader(t)
 	worker := openSession(t, c, schedulerv1.Owner_OWNER_WORKER)
@@ -195,13 +218,14 @@ func TestLimitsReturnToZero(t *testing.T) {
 	defer cancel()
 	_, err := c.ClaimTask(ctx, &schedulerv1.ClaimTaskRequest{Session: worker, Seq: 1, Types: []string{"a"}})
 	wantCode(t, "a claim that is given up", err, codes.DeadlineExceeded)
-	if got := p.requests.Load(); got != 1 {
-		t.Errorf("%d requests wait, want the claim that the member still holds", got)
-	}
 	if p.admit(math.MaxInt32) {
 		t.Error("a request over the limit of bytes was admitted")
 	}
-	eventually(t, "every request to be released", func() bool { return p.requests.Load() == 0 && p.requestBytes.Load() == 0 })
+	eventually(t, "the claim to be dropped", func() bool { return p.requests.Load() <= 0 })
+	time.Sleep(100 * time.Millisecond) // Nothing may be released twice.
+	if requests, bytes := p.requests.Load(), p.requestBytes.Load(); requests != 0 || bytes != 0 {
+		t.Errorf("%d requests and %d bytes wait, want none", requests, bytes)
+	}
 }
 
 func TestOperatorBuildsACluster(t *testing.T) {

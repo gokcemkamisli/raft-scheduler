@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"math/rand/v2"
 	"testing"
@@ -110,7 +111,7 @@ type answer struct {
 
 func (m *member) claim(id, seq uint64, types ...string) *answer {
 	a := &answer{}
-	m.Claim(m.now, id, seq, types, func(l Lease, err error) { a.lease, a.err = l, err; a.calls++ })
+	m.Claim(context.Background(), m.now, id, seq, types, func(l Lease, err error) { a.lease, a.err = l, err; a.calls++ })
 	m.turn(0)
 	return a
 }

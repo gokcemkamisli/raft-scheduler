@@ -20,7 +20,7 @@ type process struct {
 	stop   func()
 }
 
-func newProcess(t *testing.T) *process {
+func newProcess(t *testing.T, changes ...func(*Config)) *process {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -31,6 +31,9 @@ func newProcess(t *testing.T) *process {
 		Timing:    raft.Timing{ElectionTimeout: 300 * time.Millisecond, HeartbeatInterval: 30 * time.Millisecond},
 		Scheduler: sched.DefaultSettings(), Sessions: session.DefaultSettings(), Log: slog.New(slog.DiscardHandler),
 	}}
+	for _, change := range changes {
+		change(&p.config)
+	}
 	p.run(t, l)
 	return p
 }

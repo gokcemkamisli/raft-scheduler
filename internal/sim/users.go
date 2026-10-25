@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"context"
 	"math/rand/v2"
 	"time"
 
@@ -154,7 +155,7 @@ func (k *worker) claim(r *rand.Rand) *request {
 	op := k.w.command(id, seq, sched.ClaimTask(types))
 	q := &request{lost: func() {}}
 	q.send = func(n *node, answered func(error)) {
-		n.service.Claim(k.w.clock(n), id, seq, types, func(l service.Lease, err error) {
+		n.service.Claim(context.Background(), k.w.clock(n), id, seq, types, func(l service.Lease, err error) {
 			if err == nil {
 				k.w.oracle.leased(id, seq, l)
 				k.w.answer(op, sched.Result{Status: sched.OK, Workflow: l.Workflow, Task: l.Task, Token: l.Token})

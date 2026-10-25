@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
@@ -211,8 +212,8 @@ func (a schedulerAPI) GetWorkflow(ctx context.Context, r *schedulerv1.GetWorkflo
 }
 
 func (a schedulerAPI) ClaimTask(ctx context.Context, r *schedulerv1.ClaimTaskRequest) (*schedulerv1.ClaimTaskResponse, error) {
-	l, err := callMember(ctx, a.Server, 0, func(m *member, done func(service.Lease, error)) {
-		m.Claim(a.now(), r.GetSession(), r.GetSeq(), r.GetTypes(), done)
+	l, err := callMember(ctx, a.Server, proto.Size(r), func(m *member, done func(service.Lease, error)) {
+		m.Claim(ctx, a.now(), r.GetSession(), r.GetSeq(), r.GetTypes(), done)
 	})
 	return &schedulerv1.ClaimTaskResponse{
 		Workflow: l.Workflow, Task: uint32(l.Task), Token: l.Token,
