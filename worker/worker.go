@@ -19,11 +19,13 @@ import (
 type Handler func(ctx context.Context, t Task) (result []byte, err error)
 
 type Task struct {
-	Workflow uint64
-	Position int
-	Token    uint64 // higher than the token of every earlier attempt
-	Payload  []byte
-	Inputs   [][]byte // results of the dependencies, in their order
+	Workflow       uint64
+	Position       int
+	Token          uint64 // higher than the token of every earlier attempt
+	Type           string
+	Payload        []byte
+	Inputs         [][]byte // results of the dependencies, in their order
+	MaxResultBytes int      // A longer result fails the task for good.
 }
 
 type Config struct {
@@ -96,27 +98,39 @@ func (s *slot) execute(ctx context.Context, handler Handler, l *schedulerv1.Clai
 	var err error
 	go func() {
 		defer finish()
-		result, err = handler(leased, Task{Workflow: l.GetWorkflow(), Position: int(l.GetTask()), Token: l.GetToken(), Payload: l.GetPayload(), Inputs: l.GetInputs()})
+		result, err = handler(leased, Task{
+			Workflow: l.GetWorkflow(), Position: int(l.GetTask()), Token: l.GetToken(), Type: l.GetType(),
+			Payload: l.GetPayload(), Inputs: l.GetInputs(), MaxResultBytes: int(l.GetMaxResultBytes()),
+		})
 	}()
 	s.renew(running, l.GetToken(), duration)
 	lose()
 	<-running.Done()
 
-	limit := int(l.GetMaxResultBytes())
-	if err == nil && len(result) > limit {
-		err = fmt.Errorf("the result has %d bytes, more than %d", len(result), limit)
-	}
 	if err != nil {
 		result = []byte(err.Error())
-		result = result[:min(len(result), limit)]
 	}
-	patient, cancel := context.WithCancel(background)
+	// One byte too many is enough for the cluster to refuse the result, which could be huge.
+	result = result[:min(len(result), int(l.GetMaxResultBytes())+1)]
+	patient, cancel := outlive(ctx, duration)
 	defer cancel()
-	defer context.AfterFunc(ctx, func() { time.AfterFunc(duration, cancel) })()
 	//nolint:errcheck // After a refusal another attempt decides about the task.
 	do(patient, s, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.CompleteTaskResponse, error) {
 		return m.CompleteTask(ctx, &schedulerv1.CompleteTaskRequest{Session: id, Seq: seq, Token: l.GetToken(), Success: err == nil, Result: result})
 	})
+}
+
+// outlive returns a context that ends some time after ctx.
+func outlive(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	context.AfterFunc(ctx, func() {
+		select {
+		case <-longer.Done():
+		case <-time.After(d):
+			cancel()
+		}
+	})
+	return longer, cancel
 }
 
 // renew returns when the handler has returned or the lease seems lost.

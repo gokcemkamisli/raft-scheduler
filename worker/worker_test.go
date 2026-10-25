@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -25,6 +26,7 @@ type cluster struct {
 	schedulerv1.UnimplementedSchedulerServiceServer
 	address     string
 	claimed     codes.Code // answers every claim after the first
+	completed   codes.Code
 	renew       func(*schedulerv1.RenewLeaseRequest) codes.Code
 	sessions    atomic.Uint64
 	leased      atomic.Bool
@@ -81,7 +83,7 @@ func (c *cluster) RenewLease(_ context.Context, r *schedulerv1.RenewLeaseRequest
 
 func (c *cluster) CompleteTask(_ context.Context, r *schedulerv1.CompleteTaskRequest) (*schedulerv1.CompleteTaskResponse, error) {
 	c.completions <- r
-	return &schedulerv1.CompleteTaskResponse{}, nil
+	return &schedulerv1.CompleteTaskResponse{}, status.Error(c.completed, "scripted")
 }
 
 // work runs one slot. The returned function stops it and returns what Run returns.
@@ -117,8 +119,8 @@ func TestResultIsReported(t *testing.T) {
 		want    string
 	}{
 		{"success", "result", nil, true, "result"},
-		{"failure", "ignored", errors.New("a long message"), false, "a long mes"},
-		{"result over the limit", strings.Repeat("x", 11), nil, false, "the result"},
+		{"failure", "ignored", errors.New("message"), false, "message"},
+		{"result far over the limit", strings.Repeat("x", 1000), nil, true, strings.Repeat("x", 11)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := newCluster(t)
@@ -128,8 +130,9 @@ func TestResultIsReported(t *testing.T) {
 				return []byte(test.result), test.err
 			})
 			task := receive(t, tasks)
-			if task.Workflow != 5 || task.Position != 1 || task.Token != 9 || string(task.Payload) != "payload" || len(task.Inputs) != 1 {
-				t.Errorf("the handler got %+v", task)
+			want := Task{Workflow: 5, Position: 1, Token: 9, Type: "a", Payload: []byte("payload"), Inputs: [][]byte{[]byte("input")}, MaxResultBytes: 10}
+			if diff := cmp.Diff(want, task); diff != "" {
+				t.Errorf("the handler got (-want +got):\n%s", diff)
 			}
 			r := receive(t, c.completions)
 			if r.GetToken() != 9 || r.GetSuccess() != test.success || string(r.GetResult()) != test.want {
@@ -228,6 +231,20 @@ func TestStoppedWorkerFinishesItsTask(t *testing.T) {
 	}
 	if r := receive(t, c.completions); !r.GetSuccess() {
 		t.Errorf("the handler ended with %q", r.GetResult())
+	}
+}
+
+func TestStoppedWorkerDoesNotWaitForALostCluster(t *testing.T) {
+	c := newCluster(t)
+	c.completed = codes.Unavailable
+	stop := work(t, c, func(context.Context, Task) ([]byte, error) { return nil, nil })
+	receive(t, c.completions)
+	begun := time.Now()
+	if err := stop(); err != nil {
+		t.Errorf("Run: %v", err)
+	}
+	if d := time.Since(begun); d < lease {
+		t.Errorf("gave up after %v, while the lease could still be valid", d)
 	}
 }
 
