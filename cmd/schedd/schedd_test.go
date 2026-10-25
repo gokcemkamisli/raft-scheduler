@@ -256,7 +256,7 @@ func TestNothingIsLostWhenLeadersAreKilled(t *testing.T) {
 
 	for name, id := range l.acknowledged {
 		w := finished(t, api, id)
-		if w.State != client.Succeeded {
+		if w.State != client.WorkflowSucceeded {
 			t.Fatalf("workflow %d is %s", id, w.State)
 		}
 		for i, task := range w.Tasks {
@@ -289,7 +289,7 @@ func finished(t *testing.T, c *client.Client, id uint64) client.Workflow {
 		if err != nil {
 			t.Fatalf("workflow %d: %v; last state %+v", id, err, w)
 		}
-		if w.State != client.Running {
+		if w.State != client.WorkflowRunning {
 			return w
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -332,7 +332,7 @@ func TestIdleClusterForgetsSessionsButNotWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := finished(t, api, id); w.State != client.Succeeded || string(w.Tasks[0].Result) != "hello" {
+	if w := finished(t, api, id); w.State != client.WorkflowSucceeded || string(w.Tasks[0].Result) != "hello" {
 		t.Errorf("the workflow ended as %+v", w)
 	}
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -10,7 +11,6 @@ import (
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
-	"github.com/gokcemkamisli/raft-scheduler/internal/replica"
 	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 	"github.com/gokcemkamisli/raft-scheduler/internal/service"
 	"github.com/gokcemkamisli/raft-scheduler/internal/session"
@@ -104,8 +104,6 @@ func codeOf(err error) error {
 		code = codes.ResourceExhausted
 	case errors.Is(err, raft.ErrImpossibleChange), errors.Is(err, ErrBelongsToCluster):
 		code = codes.FailedPrecondition
-	case errors.Is(err, raft.ErrNotLeader), errors.Is(err, raft.ErrNotReady), errors.Is(err, raft.ErrNoSuccessor),
-		errors.Is(err, replica.ErrUnknown), errors.Is(err, service.ErrPollAgain):
 	}
 	return status.Error(code, err.Error())
 }
@@ -169,7 +167,17 @@ func (a schedulerAPI) SubmitWorkflow(ctx context.Context, r *schedulerv1.SubmitW
 		}
 		tasks = append(tasks, spec)
 	}
-	result, err := a.do(ctx, r.GetSession(), r.GetSeq(), sched.SubmitWorkflow(tasks))
+	command := sched.SubmitWorkflow(tasks)
+	result, err := callMember(ctx, a.Server, len(command), func(m *member, done func(sched.Result, error)) {
+		if err := m.scheduler.Validate(tasks); err != nil {
+			done(sched.Result{}, fmt.Errorf("%w: %w", service.ErrInvalid, err))
+			return
+		}
+		m.Do(r.GetSession(), r.GetSeq(), command, done)
+	})
+	if err == nil {
+		err = codeOfResult(result.Status)
+	}
 	return &schedulerv1.SubmitWorkflowResponse{Workflow: result.Workflow}, err
 }
 

@@ -150,6 +150,9 @@ func (s *Scheduler) Stats() Stats {
 	return stats
 }
 
+// Validate says why SubmitWorkflow would be Invalid.
+func (s *Scheduler) Validate(tasks []TaskSpec) error { return s.settings.Validate(tasks) }
+
 func (s *Scheduler) LeaseDuration() time.Duration { return s.settings.LeaseDuration }
 
 func New(s Settings) *Scheduler {

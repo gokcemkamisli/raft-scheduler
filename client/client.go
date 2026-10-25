@@ -49,50 +49,58 @@ type Task struct {
 	// Dependencies are positions of earlier tasks. Their results are the inputs of this one.
 	Dependencies   []int
 	MaxAttempts    int
-	MaxResultBytes int
+	MaxResultBytes int // A longer result fails the task for good.
 }
 
-type State string
+type WorkflowState string
 
 const (
-	Blocked   State = "blocked" // A dependency has not succeeded yet.
-	Ready     State = "ready"
-	Leased    State = "leased"
-	Backoff   State = "backoff"
-	Running   State = "running"
-	Succeeded State = "succeeded"
-	Failed    State = "failed"
-	Cancelled State = "cancelled"
+	WorkflowRunning   WorkflowState = "running"
+	WorkflowSucceeded WorkflowState = "succeeded"
+	WorkflowFailed    WorkflowState = "failed"
+	WorkflowCancelled WorkflowState = "cancelled"
+)
+
+type TaskState string
+
+const (
+	TaskBlocked   TaskState = "blocked" // A dependency has not succeeded yet.
+	TaskReady     TaskState = "ready"
+	TaskLeased    TaskState = "leased"
+	TaskBackoff   TaskState = "backoff"
+	TaskSucceeded TaskState = "succeeded"
+	TaskFailed    TaskState = "failed"
+	TaskCancelled TaskState = "cancelled"
 )
 
 type Workflow struct {
-	State State // Running, Succeeded, Failed or Cancelled
+	State WorkflowState
 	Tasks []TaskStatus
 }
 
 type TaskStatus struct {
 	Task
-	State    State // anything but Running
+	State    TaskState
 	Attempts int
 	Token    uint64 // of the last lease
 	Result   []byte // or the message of the last failure
 }
 
-var workflowStates = map[schedulerv1.WorkflowState]State{
-	schedulerv1.WorkflowState_WORKFLOW_STATE_RUNNING:   Running,
-	schedulerv1.WorkflowState_WORKFLOW_STATE_SUCCEEDED: Succeeded,
-	schedulerv1.WorkflowState_WORKFLOW_STATE_FAILED:    Failed,
-	schedulerv1.WorkflowState_WORKFLOW_STATE_CANCELLED: Cancelled,
+var workflowStates = map[schedulerv1.WorkflowState]WorkflowState{
+	schedulerv1.WorkflowState_WORKFLOW_STATE_RUNNING:   WorkflowRunning,
+	schedulerv1.WorkflowState_WORKFLOW_STATE_SUCCEEDED: WorkflowSucceeded,
+	schedulerv1.WorkflowState_WORKFLOW_STATE_FAILED:    WorkflowFailed,
+	schedulerv1.WorkflowState_WORKFLOW_STATE_CANCELLED: WorkflowCancelled,
 }
 
-var taskStates = map[schedulerv1.TaskState]State{
-	schedulerv1.TaskState_TASK_STATE_BLOCKED:   Blocked,
-	schedulerv1.TaskState_TASK_STATE_READY:     Ready,
-	schedulerv1.TaskState_TASK_STATE_LEASED:    Leased,
-	schedulerv1.TaskState_TASK_STATE_BACKOFF:   Backoff,
-	schedulerv1.TaskState_TASK_STATE_SUCCEEDED: Succeeded,
-	schedulerv1.TaskState_TASK_STATE_FAILED:    Failed,
-	schedulerv1.TaskState_TASK_STATE_CANCELLED: Cancelled,
+var taskStates = map[schedulerv1.TaskState]TaskState{
+	schedulerv1.TaskState_TASK_STATE_BLOCKED:   TaskBlocked,
+	schedulerv1.TaskState_TASK_STATE_READY:     TaskReady,
+	schedulerv1.TaskState_TASK_STATE_LEASED:    TaskLeased,
+	schedulerv1.TaskState_TASK_STATE_BACKOFF:   TaskBackoff,
+	schedulerv1.TaskState_TASK_STATE_SUCCEEDED: TaskSucceeded,
+	schedulerv1.TaskState_TASK_STATE_FAILED:    TaskFailed,
+	schedulerv1.TaskState_TASK_STATE_CANCELLED: TaskCancelled,
 }
 
 // Workflow includes every command that was answered before the call.
@@ -169,7 +177,7 @@ func public(err error) error {
 		codes.FailedPrecondition: ErrNotRunning, codes.ResourceExhausted: ErrNoRoom,
 	}
 	if refusal, ok := refusals[status.Code(err)]; ok {
-		return refusal
+		return fmt.Errorf("%w: %s", refusal, status.Convert(err).Message())
 	}
 	return err
 }
