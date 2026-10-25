@@ -10,7 +10,7 @@ import (
 
 // ServeHTTP answers with the metrics in the text format of Prometheus.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	text, err := call(r.Context(), s, 0, func(done func(string, error)) error {
+	text, err := runInLoop(r.Context(), s, 0, func(done func(string, error)) error {
 		done(s.metrics(), nil)
 		return nil
 	})

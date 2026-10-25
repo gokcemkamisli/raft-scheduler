@@ -14,7 +14,7 @@ type operatorAPI struct {
 }
 
 func (a operatorAPI) GetMember(ctx context.Context, _ *schedulerv1.GetMemberRequest) (*schedulerv1.GetMemberResponse, error) {
-	return call(ctx, a.Server, 0, func(done func(*schedulerv1.GetMemberResponse, error)) error {
+	return runInLoop(ctx, a.Server, 0, func(done func(*schedulerv1.GetMemberResponse, error)) error {
 		r := &schedulerv1.GetMemberResponse{Id: uint64(a.identity.Member), Cluster: a.identity.Cluster}
 		if a.member != nil {
 			s := a.member.raft.Status()
@@ -29,7 +29,7 @@ func (a operatorAPI) GetMember(ctx context.Context, _ *schedulerv1.GetMemberRequ
 }
 
 func (a operatorAPI) Bootstrap(ctx context.Context, _ *schedulerv1.BootstrapRequest) (*schedulerv1.BootstrapResponse, error) {
-	return call(ctx, a.Server, 0, func(done func(*schedulerv1.BootstrapResponse, error)) error {
+	return runInLoop(ctx, a.Server, 0, func(done func(*schedulerv1.BootstrapResponse, error)) error {
 		err := a.bootstrap()
 		done(&schedulerv1.BootstrapResponse{}, err)
 		if errors.Is(err, ErrBelongsToCluster) {
@@ -40,7 +40,7 @@ func (a operatorAPI) Bootstrap(ctx context.Context, _ *schedulerv1.BootstrapRequ
 }
 
 func (a operatorAPI) change(ctx context.Context, c raft.Change) error {
-	_, err := ask(ctx, a.Server, 0, func(m *member, done func(struct{}, error)) {
+	_, err := callMember(ctx, a.Server, 0, func(m *member, done func(struct{}, error)) {
 		m.replica.Change(c, func(err error) { done(struct{}{}, err) })
 	})
 	return err
@@ -63,6 +63,6 @@ func (a operatorAPI) RemoveMember(ctx context.Context, r *schedulerv1.RemoveMemb
 
 // TransferLeadership returns before another member leads.
 func (a operatorAPI) TransferLeadership(ctx context.Context, _ *schedulerv1.TransferLeadershipRequest) (*schedulerv1.TransferLeadershipResponse, error) {
-	_, err := ask(ctx, a.Server, 0, func(m *member, done func(struct{}, error)) { done(struct{}{}, m.replica.TransferLeadership()) })
+	_, err := callMember(ctx, a.Server, 0, func(m *member, done func(struct{}, error)) { done(struct{}{}, m.replica.TransferLeadership()) })
 	return &schedulerv1.TransferLeadershipResponse{}, err
 }

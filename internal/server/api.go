@@ -27,10 +27,10 @@ var (
 	errStopped    = errors.New("the member has stopped")
 )
 
-// call runs start in the loop and waits for its answer. A request counts as waiting until it is
+// runInLoop runs start in the loop and waits for its answer. A request counts as waiting until it is
 // answered, even if the caller has gone: its entry may still be in the log. An error of start
 // stops the member.
-func call[T any](ctx context.Context, s *Server, bytes int, start func(done func(T, error)) error) (T, error) {
+func runInLoop[T any](ctx context.Context, s *Server, bytes int, start func(done func(T, error)) error) (T, error) {
 	type answer struct {
 		value T
 		err   error
@@ -62,9 +62,9 @@ func call[T any](ctx context.Context, s *Server, bytes int, start func(done func
 	}
 }
 
-// ask is a call to a member of a cluster.
-func ask[T any](ctx context.Context, s *Server, bytes int, start func(*member, func(T, error))) (T, error) {
-	return call(ctx, s, bytes, func(done func(T, error)) error {
+// callMember is for requests that need a member of a cluster.
+func callMember[T any](ctx context.Context, s *Server, bytes int, start func(*member, func(T, error))) (T, error) {
+	return runInLoop(ctx, s, bytes, func(done func(T, error)) error {
 		if s.member == nil {
 			var none T
 			done(none, raft.ErrNotLeader)
@@ -135,7 +135,7 @@ type schedulerAPI struct {
 }
 
 func (a schedulerAPI) do(ctx context.Context, id, seq uint64, command []byte) (sched.Result, error) {
-	r, err := ask(ctx, a.Server, len(command), func(m *member, done func(sched.Result, error)) { m.Do(id, seq, command, done) })
+	r, err := callMember(ctx, a.Server, len(command), func(m *member, done func(sched.Result, error)) { m.Do(id, seq, command, done) })
 	if err != nil {
 		return r, err
 	}
@@ -149,12 +149,12 @@ func (a schedulerAPI) OpenSession(ctx context.Context, r *schedulerv1.OpenSessio
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "unknown owner")
 	}
-	id, err := ask(ctx, a.Server, 0, func(m *member, done func(uint64, error)) { m.OpenSession(owner, done) })
+	id, err := callMember(ctx, a.Server, 0, func(m *member, done func(uint64, error)) { m.OpenSession(owner, done) })
 	return &schedulerv1.OpenSessionResponse{Session: id}, err
 }
 
 func (a schedulerAPI) CloseSession(ctx context.Context, r *schedulerv1.CloseSessionRequest) (*schedulerv1.CloseSessionResponse, error) {
-	_, err := ask(ctx, a.Server, 0, func(m *member, done func(struct{}, error)) {
+	_, err := callMember(ctx, a.Server, 0, func(m *member, done func(struct{}, error)) {
 		m.CloseSession(r.GetSession(), func(err error) { done(struct{}{}, err) })
 	})
 	return &schedulerv1.CloseSessionResponse{}, err
@@ -179,7 +179,7 @@ func (a schedulerAPI) CancelWorkflow(ctx context.Context, r *schedulerv1.CancelW
 }
 
 func (a schedulerAPI) GetWorkflow(ctx context.Context, r *schedulerv1.GetWorkflowRequest) (*schedulerv1.GetWorkflowResponse, error) {
-	w, err := ask(ctx, a.Server, 0, func(m *member, done func(sched.Workflow, error)) {
+	w, err := callMember(ctx, a.Server, 0, func(m *member, done func(sched.Workflow, error)) {
 		m.Workflow(r.GetWorkflow(), func(w sched.Workflow, _ bool, err error) { done(w, err) })
 	})
 	if err != nil {
@@ -203,7 +203,7 @@ func (a schedulerAPI) GetWorkflow(ctx context.Context, r *schedulerv1.GetWorkflo
 }
 
 func (a schedulerAPI) ClaimTask(ctx context.Context, r *schedulerv1.ClaimTaskRequest) (*schedulerv1.ClaimTaskResponse, error) {
-	l, err := ask(ctx, a.Server, 0, func(m *member, done func(service.Lease, error)) {
+	l, err := callMember(ctx, a.Server, 0, func(m *member, done func(service.Lease, error)) {
 		m.Claim(a.now(), r.GetSession(), r.GetSeq(), r.GetTypes(), done)
 	})
 	return &schedulerv1.ClaimTaskResponse{
