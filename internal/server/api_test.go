@@ -211,6 +211,20 @@ func TestTaskDoesNotGoToACallerThatHasGone(t *testing.T) {
 		t.Errorf("the live worker gets no task: %v", err)
 	}
 }
+
+func TestMemberWithAHangingDiskSendsCallersAway(t *testing.T) {
+	p, c := newLeader(t)
+	release := make(chan struct{})
+	p.inputs <- func() error { <-release; return nil }
+	defer close(release)
+	begun := time.Now()
+	_, err := c.GetWorkflow(t.Context(), &schedulerv1.GetWorkflowRequest{Workflow: 1})
+	wantCode(t, "a request to a member that hangs", err, codes.Unavailable)
+	if d := time.Since(begun); d > 5*p.config.Timing.ElectionTimeout {
+		t.Errorf("the caller waited %v", d)
+	}
+}
+
 func TestLimitsReturnToZero(t *testing.T) {
 	p, c := newLeader(t)
 	worker := openSession(t, c, schedulerv1.Owner_OWNER_WORKER)

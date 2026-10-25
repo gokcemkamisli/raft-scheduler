@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,6 +27,7 @@ const (
 var (
 	errOverloaded = errors.New("too many requests wait")
 	errStopped    = errors.New("the member has stopped")
+	errStuck      = errors.New("the member waits for its disk")
 )
 
 // runInLoop runs start in the loop and waits for its answer. A request counts as waiting until it is
@@ -45,21 +47,30 @@ func runInLoop[T any](ctx context.Context, s *Server, bytes int, start func(done
 		s.release(bytes)
 		answered <- answer{value, err}
 	}
-	select {
-	case s.inputs <- func() error { return start(done) }:
-	case <-ctx.Done():
-		s.release(bytes)
-		return none, status.FromContextError(ctx.Err()).Err()
-	case <-s.stopped:
-		return none, codeOf(errStopped)
+	inputs := s.inputs // nil once the request is in it
+	leave := func(err error) (T, error) {
+		if inputs != nil {
+			s.release(bytes)
+		}
+		return none, err
 	}
-	select {
-	case a := <-answered:
-		return a.value, codeOf(a.err)
-	case <-ctx.Done():
-		return none, status.FromContextError(ctx.Err()).Err()
-	case <-s.stopped:
-		return none, codeOf(errStopped)
+	watch := time.NewTicker(s.Timing.ElectionTimeout)
+	defer watch.Stop()
+	for {
+		select {
+		case inputs <- func() error { return start(done) }:
+			inputs = nil
+		case a := <-answered:
+			return a.value, codeOf(a.err)
+		case <-ctx.Done():
+			return leave(status.FromContextError(ctx.Err()).Err())
+		case <-s.stopped:
+			return leave(codeOf(errStopped))
+		case <-watch.C: // If the disk hangs, others lead by now, and the caller should ask them.
+			if s.now()-time.Duration(s.lastTurn.Load()) > s.Timing.ElectionTimeout {
+				return leave(codeOf(errStuck))
+			}
+		}
 	}
 }
 

@@ -62,6 +62,7 @@ type Server struct {
 	stopped  chan struct{}
 
 	requests, requestBytes atomic.Int64 // that wait for an answer
+	lastTurn               atomic.Int64 // when it ended, as a time.Duration since started
 
 	// Only for the loop:
 	member   *member // nil if it belongs to no cluster
@@ -234,6 +235,7 @@ func (s *Server) handOver(tick <-chan time.Time) error {
 }
 
 func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
+	defer func() { s.lastTurn.Store(int64(s.now())) }()
 	select {
 	case input := <-s.inputs:
 		if err := input(); err != nil {
