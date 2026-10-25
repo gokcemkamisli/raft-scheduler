@@ -1,0 +1,366 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/gokcemkamisli/raft-scheduler/client"
+	"github.com/gokcemkamisli/raft-scheduler/internal/fencedstore"
+	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
+	"github.com/gokcemkamisli/raft-scheduler/worker"
+)
+
+var binaries string
+
+func TestMain(m *testing.M) {
+	os.Exit(func() int {
+		dir, err := os.MkdirTemp("", "schedd")
+		if err != nil {
+			panic(err)
+		}
+		defer os.RemoveAll(dir) //nolint:errcheck // the system removes it later
+		if out, err := exec.Command("go", "build", "-race", "-o", dir, ".", "../schedctl").CombinedOutput(); err != nil {
+			panic(string(out))
+		}
+		binaries = dir
+		return m.Run()
+	}())
+}
+
+// member is a process that can be killed and started again.
+type member struct {
+	address string
+	args    []string
+	log     *os.File
+	process *exec.Cmd
+	api     schedulerv1.OperatorServiceClient
+}
+
+func newMember(t *testing.T, flags ...string) *member {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log, err := os.Create(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &member{
+		address: address, log: log, api: schedulerv1.NewOperatorServiceClient(connection),
+		args: append([]string{"-listen", address, "-address", address, "-data", filepath.Join(dir, "data"), "-poll", "2s"}, flags...),
+	}
+	m.start(t)
+	t.Cleanup(func() {
+		m.kill(t)
+		connection.Close() //nolint:errcheck // nothing is left to send
+		if data, err := os.ReadFile(log.Name()); err != nil || t.Failed() || strings.Contains(string(data), "DATA RACE") {
+			t.Errorf("log of %s: %v\n%s", address, err, data)
+		}
+	})
+	return m
+}
+
+func (m *member) start(t *testing.T) {
+	t.Helper()
+	m.process = exec.Command(filepath.Join(binaries, "schedd"), m.args...)
+	m.process.Stdout, m.process.Stderr = m.log, m.log
+	if err := m.process.Start(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (m *member) kill(t *testing.T) {
+	t.Helper()
+	if err := m.process.Process.Kill(); err != nil {
+		t.Error(err)
+	}
+	if err := m.process.Wait(); err == nil || err.Error() != "signal: killed" {
+		t.Errorf("%s ended by itself: %v", m.address, err)
+	}
+}
+
+func (m *member) status() *schedulerv1.GetMemberResponse {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	r, _ := m.api.GetMember(ctx, &schedulerv1.GetMemberRequest{}) //nolint:errcheck // nil has no leader
+	return r
+}
+
+type cluster []*member
+
+func newCluster(t *testing.T, size int, flags ...string) cluster {
+	t.Helper()
+	var c cluster
+	for range size {
+		c = append(c, newMember(t, flags...))
+	}
+	c.schedctl(t, "bootstrap", c[0].address)
+	for _, m := range c[1:] {
+		c.schedctl(t, "member", "add", m.address)
+		c.schedctl(t, "member", "promote", fmt.Sprint(m.status().GetId()))
+	}
+	return c
+}
+
+func (c cluster) addresses() (all []string) {
+	for _, m := range c {
+		all = append(all, m.address)
+	}
+	return all
+}
+
+func (c cluster) schedctl(t *testing.T, args ...string) string {
+	t.Helper()
+	command := exec.Command(filepath.Join(binaries, "schedctl"), append([]string{"-members", strings.Join(c.addresses(), ",")}, args...)...)
+	command.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0") // It is 1 s by default.
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("schedctl %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// leader waits for one with a higher term than a former one.
+func (c cluster) leader(t *testing.T, former uint64) (*member, uint64) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, m := range c {
+			if s := m.status(); s.GetLeading() && s.GetTerm() > former {
+				return m, s.GetTerm()
+			}
+		}
+	}
+	t.Fatal("no leader")
+	return nil, 0
+}
+
+// load submits workflows of three tasks, each of which appends to the result of the one before.
+type load struct {
+	client *client.Client
+	store  *fencedstore.Store
+
+	mu           sync.Mutex
+	acknowledged map[string]uint64          // workflow of each submission
+	unknown      int                        // submissions without an answer
+	seen         map[string]map[uint64]bool // workflows that workers have seen, by submission
+	last         time.Time
+	longest      time.Duration // without an acknowledgement
+}
+
+func (l *load) submit(ctx context.Context, t *testing.T, client int) {
+	s, err := l.client.OpenSession(ctx)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	for n := 0; ctx.Err() == nil; n++ {
+		name := fmt.Sprintf("%d-%d", client, n)
+		task := func(dependencies ...int) clientTask {
+			return clientTask{Type: "append", Payload: []byte(name), Dependencies: dependencies, MaxAttempts: 100, MaxResultBytes: 100}
+		}
+		id, err := s.Submit(ctx, []clientTask{task(), task(0), task(1)})
+		l.mu.Lock()
+		if err == nil {
+			l.acknowledged[name] = id
+			l.longest = max(l.longest, time.Since(l.last))
+			l.last = time.Now()
+		} else if l.unknown++; ctx.Err() == nil {
+			t.Errorf("submission %s: %v", name, err)
+		}
+		l.mu.Unlock()
+		time.Sleep(rand.N(20 * time.Millisecond))
+	}
+}
+
+type clientTask = client.Task
+
+func (l *load) handle(_ context.Context, t worker.Task) ([]byte, error) {
+	name := string(t.Payload)
+	l.mu.Lock()
+	if l.seen[name] == nil {
+		l.seen[name] = map[uint64]bool{}
+	}
+	l.seen[name][t.Workflow] = true
+	l.mu.Unlock()
+	result := name
+	if len(t.Inputs) > 0 {
+		result = string(t.Inputs[0]) + "+" + name
+	}
+	time.Sleep(rand.N(10 * time.Millisecond))
+	return []byte(result), l.store.Write(fmt.Sprint(t.Workflow, "/", t.Position), fencedstore.Record{Token: t.Token, Value: result})
+}
+
+func TestNothingIsLostWhenLeadersAreKilled(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t, 3, "-election-timeout", "300ms", "-heartbeat", "50ms", "-lease", "2s")
+	api, err := client.New(c.addresses()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close() //nolint:errcheck // every answer has arrived
+	l := &load{client: api, store: fencedstore.New(), acknowledged: map[string]uint64{}, seen: map[string]map[uint64]bool{}, last: time.Now()}
+
+	working, stopWorkers := context.WithCancel(t.Context())
+	submitting, stopClients := context.WithCancel(t.Context())
+	var workers, clients sync.WaitGroup
+	workers.Go(func() {
+		if err := worker.Run(working, worker.Config{Addresses: c.addresses(), Slots: 16, Handlers: map[string]worker.Handler{"append": l.handle}}); err != nil {
+			t.Error(err)
+		}
+	})
+	for i := range 8 {
+		clients.Go(func() { l.submit(submitting, t, i) })
+	}
+
+	const kills = 5
+	term := uint64(0)
+	for range kills {
+		leader, now := c.leader(t, term)
+		term = now
+		time.Sleep(500 * time.Millisecond)
+		leader.kill(t)
+		c.leader(t, term)
+		leader.start(t)
+		time.Sleep(500 * time.Millisecond)
+	}
+	stopClients()
+	clients.Wait()
+
+	for name, id := range l.acknowledged {
+		w := finished(t, api, id)
+		if w.State != client.Succeeded {
+			t.Fatalf("workflow %d is %s", id, w.State)
+		}
+		for i, task := range w.Tasks {
+			want := strings.Repeat(name+"+", i) + name
+			if got := string(task.Result); got != want {
+				t.Errorf("workflow %d: task %d has the result %q, want %q", id, i, got, want)
+			}
+			if got := l.store.Read(fmt.Sprint(id, "/", i)); got.Value != want || got.Token != task.Token {
+				t.Errorf("workflow %d: task %d has token %d and the store has %+v", id, i, task.Token, got)
+			}
+		}
+	}
+	stopWorkers()
+	workers.Wait()
+	for name, workflows := range l.seen {
+		if id, ok := l.acknowledged[name]; len(workflows) != 1 || ok && !workflows[id] {
+			t.Errorf("submission %s became the workflows %v, the client knows %d", name, workflows, id)
+		}
+	}
+	t.Logf("%d workflows acknowledged, %d outcomes unknown, %d leaders killed, at most %v without an acknowledgement",
+		len(l.acknowledged), l.unknown, kills, l.longest.Round(time.Millisecond))
+}
+
+func finished(t *testing.T, c *client.Client, id uint64) client.Workflow {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for {
+		w, err := c.Workflow(ctx, id)
+		if err != nil {
+			t.Fatalf("workflow %d: %v; last state %+v", id, err, w)
+		}
+		if w.State != client.Running {
+			return w
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestIdleClusterForgetsSessionsButNotWorkers(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t, 1, "-session-timeout", "1s")
+	api, err := client.New(c.addresses()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close() //nolint:errcheck // every answer has arrived
+	idle, err := api.OpenSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer stop()
+	workers.Go(func() {
+		echo := func(_ context.Context, t worker.Task) ([]byte, error) { return t.Payload, nil }
+		if err := worker.Run(ctx, worker.Config{Addresses: c.addresses(), Slots: 2, Handlers: map[string]worker.Handler{"echo": echo}}); err != nil {
+			t.Error(err)
+		}
+	})
+	time.Sleep(4 * time.Second)
+
+	tasks := []client.Task{{Type: "echo", Payload: []byte("hello"), MaxAttempts: 1, MaxResultBytes: 10}}
+	if _, err := idle.Submit(t.Context(), tasks); !errors.Is(err, client.ErrSessionEnded) || errors.Is(err, client.ErrOutcomeUnknown) {
+		t.Errorf("a command of an idle session: %v", err)
+	}
+	s, err := api.OpenSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.Submit(t.Context(), tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := finished(t, api, id); w.State != client.Succeeded || string(w.Tasks[0].Result) != "hello" {
+		t.Errorf("the workflow ended as %+v", w)
+	}
+}
+
+func TestSchedctl(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t, 3)
+	file := filepath.Join(t.TempDir(), "workflow.json")
+	if err := os.WriteFile(file, []byte(`[{"type": "a", "payload": "x"}, {"type": "b", "dependencies": [0]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(c.schedctl(t, "submit", file))
+	if out := c.schedctl(t, "get", id); !strings.HasPrefix(out, "running\n") || !strings.Contains(out, "ready") || !strings.Contains(out, "blocked") {
+		t.Errorf("get shows\n%s", out)
+	}
+	c.schedctl(t, "cancel", id)
+	if out := c.schedctl(t, "get", id); !strings.HasPrefix(out, "cancelled\n") {
+		t.Errorf("get shows\n%s", out)
+	}
+
+	_, term := c.leader(t, 0)
+	c.schedctl(t, "transfer")
+	leader, _ := c.leader(t, term)
+	lost := c[0]
+	if lost == leader {
+		lost = c[1]
+	}
+	old := fmt.Sprint(lost.status().GetId())
+	replacement := newMember(t)
+	c.schedctl(t, "member", "replace", old, replacement.address)
+	c.schedctl(t, "member", "remove", old) // It is gone already.
+	out := c.schedctl(t, "member", "list")
+	if strings.Contains(out, old) || !strings.Contains(out, replacement.address) || strings.Count(out, "voter") != 2 || strings.Count(out, "leader") != 1 {
+		t.Errorf("member list shows\n%s", out)
+	}
+}
