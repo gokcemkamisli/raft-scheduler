@@ -211,7 +211,7 @@ func TestInvalidRequestsAreRefused(t *testing.T) {
 func TestLargeCommandIsNotProposed(t *testing.T) {
 	m := newMember(t, 1)
 	id := m.open(session.Client)
-	for size, want := range map[int]error{maxCommandBytes: nil, maxCommandBytes + 1: ErrInvalid} {
+	for size, want := range map[int]error{maxCommandBytes - 100: nil, maxCommandBytes: ErrInvalid} {
 		before := m.applied
 		m.Do(id, uint64(size), make([]byte, size), func(_ sched.Result, err error) {
 			if !errors.Is(err, want) {

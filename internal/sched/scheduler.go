@@ -290,6 +290,11 @@ func ValidateTypes(types []string) error {
 	if len(types) == 0 || len(types) > maxTypes {
 		return fmt.Errorf("%d task types, want 1 to %d", len(types), maxTypes)
 	}
+	for _, t := range types {
+		if t == "" || len(t) > maxTypeBytes {
+			return fmt.Errorf("type has %d bytes, want 1 to %d", len(t), maxTypeBytes)
+		}
+	}
 	return nil
 }
 

@@ -181,6 +181,13 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
+func TestClaimThatFollowersCouldNotReceiveIsRefused(t *testing.T) {
+	_, c := newLeader(t)
+	_, err := c.ClaimTask(t.Context(), &schedulerv1.ClaimTaskRequest{Session: 1 << 40, Seq: 1, Types: []string{strings.Repeat("x", 4<<20-20)}})
+	wantCode(t, "a claim of 4 MiB", err, codes.InvalidArgument)
+	_, err = c.AddMember(t.Context(), &schedulerv1.AddMemberRequest{Id: 5, Address: strings.Repeat("x", 4<<20-20)})
+	wantCode(t, "an address of 4 MiB", err, codes.InvalidArgument)
+}
 func TestLimitsReturnToZero(t *testing.T) {
 	p, c := newLeader(t)
 	worker := openSession(t, c, schedulerv1.Owner_OWNER_WORKER)

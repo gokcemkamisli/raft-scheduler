@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
+
+const maxAddressBytes = 300 // a DNS name with a port
 
 type operatorAPI struct {
 	schedulerv1.UnimplementedOperatorServiceServer
@@ -47,6 +52,9 @@ func (a operatorAPI) change(ctx context.Context, c raft.Change) error {
 }
 
 func (a operatorAPI) AddMember(ctx context.Context, r *schedulerv1.AddMemberRequest) (*schedulerv1.AddMemberResponse, error) {
+	if n := len(r.GetAddress()); n == 0 || n > maxAddressBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "address of %d bytes, want 1 to %d", n, maxAddressBytes)
+	}
 	err := a.change(ctx, raft.Change{Kind: raft.AddLearner, ID: raft.MemberID(r.GetId()), Address: r.GetAddress()})
 	return &schedulerv1.AddMemberResponse{}, err
 }

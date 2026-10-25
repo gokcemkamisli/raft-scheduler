@@ -27,6 +27,8 @@ var (
 	ErrInvalid   = errors.New("invalid request")
 )
 
+// maxCommandBytes must fit into a message to the followers. Nothing would ever be committed after
+// an entry that they cannot receive.
 const maxCommandBytes = 1 << 20
 
 type Lease struct {
@@ -80,10 +82,6 @@ func (s *Service) CloseSession(id uint64, done func(error)) {
 
 // Do runs any command but a claim.
 func (s *Service) Do(id, seq uint64, command []byte, done func(sched.Result, error)) {
-	if len(command) > maxCommandBytes {
-		done(sched.Result{}, ErrInvalid)
-		return
-	}
 	s.request(session.Command(id, seq, command), func(a session.Answer, err error) {
 		if err != nil {
 			done(sched.Result{}, err)
@@ -202,6 +200,10 @@ func (s *Service) lease(r sched.Result) Lease {
 }
 
 func (s *Service) request(data []byte, done func(session.Answer, error)) {
+	if len(data) > maxCommandBytes {
+		done(session.Answer{}, ErrInvalid)
+		return
+	}
 	s.replica.Propose(data, func(result []byte, err error) {
 		if err != nil {
 			done(session.Answer{}, err)
