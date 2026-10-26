@@ -371,7 +371,17 @@ func TestSchedctl(t *testing.T) {
 	old := fmt.Sprint(lost.status().GetId())
 	replacement := newMember(t)
 	c.schedctl(t, "member", "replace", old, replacement.address)
-	c.schedctl(t, "member", "remove", old) // It is gone already.
+	for _, wrong := range [][]string{
+		{"member", "remove", old}, // It is gone.
+		{"member", "promote", "12345"},
+		{"member", "replace", "12345", newMember(t).address},
+		{"-timeout", "2s", "member", "replace", fmt.Sprint(leader.status().GetId()), "127.0.0.1:1"}, // Nobody listens.
+	} {
+		if out, err := c.trySchedctl(wrong...); err == nil {
+			t.Errorf("schedctl %v succeeds:\n%s", wrong, out)
+		}
+	}
+	c.schedctl(t, "bootstrap", c[0].address) // Like a repeated request, it changes nothing.
 	out := c.schedctl(t, "member", "list")
 	if strings.Contains(out, old) || !strings.Contains(out, replacement.address) || strings.Count(out, "voter") != 2 || strings.Count(out, "leader") != 1 {
 		t.Errorf("member list shows\n%s", out)

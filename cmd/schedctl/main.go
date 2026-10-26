@@ -129,6 +129,12 @@ func bootstrap(ctx context.Context, address string) error {
 	_, err := callAddress(ctx, address, func(ctx context.Context, c schedulerv1.OperatorServiceClient) (*schedulerv1.BootstrapResponse, error) {
 		return c.Bootstrap(ctx, &schedulerv1.BootstrapRequest{})
 	})
+	if status.Code(err) != codes.FailedPrecondition {
+		return err
+	}
+	if m, askErr := describe(ctx, address); askErr == nil && m.GetCluster() == m.GetId() {
+		return nil // An earlier copy of the request has worked.
+	}
 	return err
 }
 
@@ -171,18 +177,26 @@ func find(members []*schedulerv1.Member, id uint64) *schedulerv1.Member {
 	return nil
 }
 
-func (o operator) add(ctx context.Context, address string) (id uint64, err error) {
+// candidate returns the ID of a process that can join.
+func (o operator) candidate(ctx context.Context, address string) (id uint64, err error) {
 	m, err := describe(ctx, address)
 	if err != nil {
 		return 0, fmt.Errorf("asking %s for its ID: %w", address, err)
 	}
-	id = m.GetId()
 	l, err := o.leader(ctx)
 	if err != nil {
 		return 0, err
 	}
 	if m.GetCluster() != 0 && m.GetCluster() != l.GetCluster() {
 		return 0, fmt.Errorf("%s belongs to another cluster; only a new data directory can join this one", address)
+	}
+	return m.GetId(), nil
+}
+
+func (o operator) add(ctx context.Context, address string) (id uint64, err error) {
+	id, err = o.candidate(ctx, address)
+	if err != nil {
+		return 0, err
 	}
 	err = o.change(ctx, func(ctx context.Context, c schedulerv1.OperatorServiceClient) error {
 		_, err := c.AddMember(ctx, &schedulerv1.AddMemberRequest{Id: id, Address: address})
@@ -205,6 +219,13 @@ func (o operator) promote(ctx context.Context, id uint64) error {
 }
 
 func (o operator) remove(ctx context.Context, id uint64) error {
+	l, err := o.leader(ctx)
+	if err != nil {
+		return err
+	}
+	if find(l.GetMembers(), id) == nil {
+		return fmt.Errorf("no member has the ID %d", id)
+	}
 	return o.change(ctx, func(ctx context.Context, c schedulerv1.OperatorServiceClient) error {
 		_, err := c.RemoveMember(ctx, &schedulerv1.RemoveMemberRequest{Id: id})
 		return err
@@ -212,6 +233,13 @@ func (o operator) remove(ctx context.Context, id uint64) error {
 }
 
 func (o operator) replace(ctx context.Context, old uint64, address string) error {
+	next, err := o.candidate(ctx, address)
+	if err != nil {
+		return err
+	}
+	if next == old {
+		return fmt.Errorf("%s still has the data of member %d; delete its volume first", address, old)
+	}
 	if err := o.remove(ctx, old); err != nil {
 		return err
 	}
