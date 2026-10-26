@@ -253,9 +253,14 @@ func (s *Scheduler) end(w *Workflow, state WorkflowState) {
 
 func (s *Scheduler) removeReady(ref taskRef) {
 	name := s.task(ref).Type
-	s.ready[name] = slices.DeleteFunc(s.ready[name], func(r taskRef) bool { return r == ref })
-	if len(s.ready[name]) == 0 {
+	queue := s.ready[name]
+	switch i, _ := slices.BinarySearchFunc(queue, ref, s.compareReady); {
+	case len(queue) == 1:
 		delete(s.ready, name)
+	case i == 0:
+		s.ready[name] = queue[1:]
+	default:
+		s.ready[name] = slices.Delete(queue, i, i+1)
 	}
 }
 
