@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ type Config struct {
 	Addresses []string           // of some members
 	Handlers  map[string]Handler // by task type
 	Slots     int                // tasks at the same time
+	Log       *slog.Logger       // of lost leases, or nil
 }
 
 // Run works until the context ends, then finishes the tasks that have begun. It returns an error if
@@ -39,6 +41,9 @@ type Config struct {
 func Run(ctx context.Context, c Config) error {
 	if len(c.Handlers) == 0 || c.Slots < 1 {
 		return errors.New("a worker needs handlers and slots")
+	}
+	if c.Log == nil {
+		c.Log = slog.New(slog.DiscardHandler)
 	}
 	cluster, err := rpc.Dial(c.Addresses)
 	if err != nil {
@@ -50,7 +55,7 @@ func Run(ctx context.Context, c Config) error {
 	var slots sync.WaitGroup
 	for range c.Slots {
 		slots.Go(func() {
-			s := &slot{cluster: cluster, handlers: c.Handlers}
+			s := &slot{cluster: cluster, handlers: c.Handlers, log: c.Log}
 			if err := s.run(ctx); ctx.Err() == nil {
 				cancel(fmt.Errorf("claiming a task: %w", err))
 			}
@@ -68,6 +73,7 @@ func Run(ctx context.Context, c Config) error {
 type slot struct {
 	cluster  *rpc.Cluster
 	handlers map[string]Handler
+	log      *slog.Logger
 	session  *rpc.Session // nil before the first command and after the session has ended
 }
 
@@ -103,7 +109,10 @@ func (s *slot) execute(ctx context.Context, handler Handler, l *schedulerv1.Clai
 			Payload: l.GetPayload(), Inputs: l.GetInputs(), MaxResultBytes: int(l.GetMaxResultBytes()),
 		})
 	}()
-	s.renew(running, l.GetToken(), duration)
+	log := s.log.With("workflow", l.GetWorkflow(), "task", l.GetTask(), "token", l.GetToken())
+	if lost := s.renew(running, l.GetToken(), duration); lost != nil {
+		log.Warn("lease seems lost", "error", lost)
+	}
 	lose()
 	<-running.Done()
 
@@ -114,10 +123,12 @@ func (s *slot) execute(ctx context.Context, handler Handler, l *schedulerv1.Clai
 	result = result[:min(len(result), int(l.GetMaxResultBytes())+1)]
 	patient, cancel := outlive(ctx, duration)
 	defer cancel()
-	//nolint:errcheck // After a refusal another attempt decides about the task.
-	do(patient, s, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.CompleteTaskResponse, error) {
+	_, refused := do(patient, s, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.CompleteTaskResponse, error) {
 		return m.CompleteTask(ctx, &schedulerv1.CompleteTaskRequest{Session: id, Seq: seq, Token: l.GetToken(), Success: err == nil, Result: result})
 	})
+	if refused != nil { // Another attempt decides about the task.
+		log.Warn("result not accepted", "error", refused)
+	}
 }
 
 // outlive returns a context that ends some time after ctx.
@@ -133,12 +144,12 @@ func outlive(ctx context.Context, d time.Duration) (context.Context, context.Can
 	return longer, cancel
 }
 
-// renew returns when the handler has returned or the lease seems lost.
-func (s *slot) renew(running context.Context, token uint64, duration time.Duration) {
+// renew returns nil when the handler has returned, or an error when the lease seems lost.
+func (s *slot) renew(running context.Context, token uint64, duration time.Duration) error {
 	for expiry := time.Now().Add(duration); ; {
 		select {
 		case <-running.Done():
-			return
+			return nil
 		case <-time.After(duration / 3):
 		}
 		sent := time.Now()
@@ -147,8 +158,11 @@ func (s *slot) renew(running context.Context, token uint64, duration time.Durati
 			return m.RenewLease(ctx, &schedulerv1.RenewLeaseRequest{Session: id, Seq: seq, Token: token})
 		})
 		cancel()
+		if running.Err() != nil {
+			return nil
+		}
 		if err != nil {
-			return
+			return err
 		}
 		expiry = sent.Add(duration)
 	}
