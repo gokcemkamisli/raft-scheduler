@@ -1,0 +1,147 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
+)
+
+// cluster answers every request in the same way.
+type cluster struct {
+	schedulerv1.UnimplementedSchedulerServiceServer
+	workflow *schedulerv1.GetWorkflowResponse
+	refusal  error
+	requests int
+}
+
+func (c *cluster) OpenSession(context.Context, *schedulerv1.OpenSessionRequest) (*schedulerv1.OpenSessionResponse, error) {
+	return &schedulerv1.OpenSessionResponse{Session: 1}, nil
+}
+
+func (c *cluster) SubmitWorkflow(context.Context, *schedulerv1.SubmitWorkflowRequest) (*schedulerv1.SubmitWorkflowResponse, error) {
+	c.requests++
+	return nil, c.refusal
+}
+
+func (c *cluster) GetWorkflow(context.Context, *schedulerv1.GetWorkflowRequest) (*schedulerv1.GetWorkflowResponse, error) {
+	return c.workflow, nil
+}
+
+func start(t *testing.T, c *cluster) *Client {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := grpc.NewServer()
+	schedulerv1.RegisterSchedulerServiceServer(g, c)
+	go g.Serve(l) //nolint:errcheck // it ends when the test stops it
+	t.Cleanup(g.Stop)
+	api, err := New(l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { api.Close() }) //nolint:errcheck // nothing is left to send
+	return api
+}
+
+func TestStatesKeepTheirNames(t *testing.T) {
+	c := &cluster{workflow: &schedulerv1.GetWorkflowResponse{}}
+	for number := range schedulerv1.TaskState_name {
+		if number != 0 {
+			c.workflow.Tasks = append(c.workflow.Tasks, &schedulerv1.Task{State: schedulerv1.TaskState(number)})
+		}
+	}
+	api := start(t, c)
+	for number, name := range schedulerv1.WorkflowState_name {
+		if number == 0 {
+			continue
+		}
+		c.workflow.State = schedulerv1.WorkflowState(number)
+		w, err := api.Workflow(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.ToLower(strings.TrimPrefix(name, "WORKFLOW_STATE_")); string(w.State) != want {
+			t.Errorf("%s is called %q", name, w.State)
+		}
+		for i, task := range w.Tasks {
+			name := c.workflow.GetTasks()[i].GetState().String()
+			if want := strings.ToLower(strings.TrimPrefix(name, "TASK_STATE_")); string(task.State) != want {
+				t.Errorf("%s is called %q", name, task.State)
+			}
+		}
+	}
+}
+
+func TestLargeWorkflowCanBeRead(t *testing.T) {
+	task := &schedulerv1.Task{
+		Spec:  &schedulerv1.TaskSpec{Type: "a", Payload: make([]byte, 5<<20), Dependencies: []uint32{0}, MaxAttempts: 2, MaxResultBytes: 3},
+		State: schedulerv1.TaskState_TASK_STATE_FAILED, Attempts: 2, Token: 7, Result: []byte("why"),
+	}
+	api := start(t, &cluster{workflow: &schedulerv1.GetWorkflowResponse{State: schedulerv1.WorkflowState_WORKFLOW_STATE_FAILED, Tasks: []*schedulerv1.Task{task}}})
+	got, err := api.Workflow(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(got.Tasks[0].Payload); n != 5<<20 {
+		t.Errorf("the payload has %d bytes", n)
+	}
+	got.Tasks[0].Payload = nil // It is slow to compare.
+	want := Workflow{State: WorkflowFailed, Tasks: []TaskStatus{{
+		Task:  Task{Type: "a", Dependencies: []int{0}, MaxAttempts: 2, MaxResultBytes: 3},
+		State: TaskFailed, Attempts: 2, Token: 7, Result: []byte("why"),
+	}}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("the workflow (-want +got):\n%s", diff)
+	}
+}
+
+func TestRefusalsHaveErrors(t *testing.T) {
+	c := &cluster{}
+	api := start(t, c)
+	s, err := api.OpenSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[codes.Code]error{
+		codes.InvalidArgument: ErrInvalid, codes.NotFound: ErrNotFound, codes.FailedPrecondition: ErrNotRunning,
+		codes.ResourceExhausted: ErrNoRoom, codes.Aborted: ErrSessionEnded,
+	} {
+		c.refusal = status.Error(code, "the reason")
+		_, err := s.Submit(t.Context(), nil)
+		if !errors.Is(err, want) || code != codes.Aborted && !strings.Contains(err.Error(), "the reason") {
+			t.Errorf("code %v becomes %v, want %v", code, err, want)
+		}
+	}
+}
+
+func TestImpossibleWorkflowIsNotSent(t *testing.T) {
+	c := &cluster{refusal: status.Error(codes.Internal, "it was sent")}
+	s, err := start(t, c).OpenSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tasks := range map[string][]Task{
+		"too large":              {{Type: "a", Payload: make([]byte, 5<<20)}},
+		"negative attempts":      {{Type: "a", MaxAttempts: -1}},
+		"dependency on itself":   {{Type: "a", Dependencies: []int{0}}},
+		"a dependency below all": {{Type: "a"}, {Type: "a", Dependencies: []int{-1}}},
+	} {
+		if _, err := s.Submit(t.Context(), tasks); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+	if c.requests != 0 {
+		t.Errorf("%d requests were sent", c.requests)
+	}
+}

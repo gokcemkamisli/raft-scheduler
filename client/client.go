@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
@@ -26,6 +27,10 @@ var (
 	ErrNotRunning   = errors.New("the workflow has ended")
 	ErrNoRoom       = errors.New("the cluster has no room")
 )
+
+// maxRequestBytes is above what the cluster accepts, but below 4 MiB. There gRPC refuses a request
+// with the code that means "no room".
+const maxRequestBytes = 3 << 20
 
 // Client may be used by several goroutines.
 type Client struct {
@@ -154,6 +159,9 @@ func (s *Session) Submit(ctx context.Context, tasks []Task) (id uint64, err erro
 			spec.Dependencies = append(spec.Dependencies, uint32(d))
 		}
 		request.Tasks = append(request.Tasks, spec)
+	}
+	if n := proto.Size(request); n > maxRequestBytes {
+		return 0, fmt.Errorf("%w: the workflow has %d bytes", ErrInvalid, n)
 	}
 	r, err := rpc.Do(ctx, s.session, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.SubmitWorkflowResponse, error) {
 		request.Session, request.Seq = id, seq
