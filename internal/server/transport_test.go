@@ -116,6 +116,24 @@ func TestTransportReconnects(t *testing.T) {
 	sendUntilReceived(t, tr, m, received)
 }
 
+func TestTransportGivesUpAnIdleMember(t *testing.T) {
+	alive, received, _ := listen(t, "127.0.0.1:0")
+	dead, _, stop := listen(t, "127.0.0.1:0")
+	stop()
+	tr := startTransport(t)
+	tr.idle = 200 * time.Millisecond
+	tr.learn(2, alive)
+	tr.learn(3, dead)
+	tr.Send(raft.Message{To: 3, Body: raft.TimeoutNow{}})
+	sendUntilReceived(t, tr, raft.Message{To: 2, Body: raft.TimeoutNow{}}, received)
+	eventually(t, "both to be given up", func() bool {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		return len(tr.peers) == 0
+	})
+	sendUntilReceived(t, tr, raft.Message{To: 2, Body: raft.TimeoutNow{}}, received)
+}
+
 func TestSendNeverWaits(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0") // It accepts connections, but nobody answers.
 	if err != nil {

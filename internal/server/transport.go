@@ -29,6 +29,7 @@ const (
 type transport struct {
 	cluster uint64
 	address string // of this member
+	idle    time.Duration
 	context context.Context
 	running sync.WaitGroup
 	dropped atomic.Uint64
@@ -42,11 +43,12 @@ type peer struct {
 	address string
 	queue   chan raft.Message
 	stop    context.CancelFunc
+	wanted  time.Time // when Send was last called; guarded by the mutex of the transport
 }
 
 func newTransport(ctx context.Context, cluster uint64, address string) *transport {
 	return &transport{
-		cluster: cluster, address: address, context: ctx,
+		cluster: cluster, address: address, idle: idleTimeout, context: ctx,
 		addresses: map[raft.MemberID]string{}, peers: map[raft.MemberID]*peer{},
 	}
 }
@@ -78,6 +80,7 @@ func (t *transport) Send(m raft.Message) {
 		t.peers[m.To] = p
 		t.running.Go(func() { t.serve(ctx, m.To, p) })
 	}
+	p.wanted = time.Now()
 	select {
 	case p.queue <- m:
 	default:
@@ -87,15 +90,19 @@ func (t *transport) Send(m raft.Message) {
 
 func (t *transport) serve(ctx context.Context, id raft.MemberID, p *peer) {
 	defer t.forget(id, p)
-	for ctx.Err() == nil {
-		if err := t.stream(ctx, p); err == nil {
-			return
-		}
+	for ctx.Err() == nil && !t.unwanted(p) {
+		t.stream(ctx, p) //nolint:errcheck // the next attempt follows
 		select {
 		case <-ctx.Done():
 		case <-time.After(reconnectAfter):
 		}
 	}
+}
+
+func (t *transport) unwanted(p *peer) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return time.Since(p.wanted) > t.idle
 }
 
 func (t *transport) forget(id raft.MemberID, p *peer) {
@@ -107,7 +114,7 @@ func (t *transport) forget(id raft.MemberID, p *peer) {
 	}
 }
 
-// stream sends what is queued over one connection. It returns nil once the peer is idle.
+// stream sends what is queued over one connection, until that fails or the peer is idle.
 func (t *transport) stream(ctx context.Context, p *peer) error {
 	connection, err := rpc.Connect(p.address)
 	if err != nil {
@@ -126,7 +133,7 @@ func (t *transport) stream(ctx context.Context, p *peer) error {
 			if err := stream.Send(r); err != nil {
 				return err
 			}
-		case <-time.After(idleTimeout):
+		case <-time.After(t.idle):
 			return nil
 		case <-stream.Context().Done():
 			return stream.Context().Err()
