@@ -177,12 +177,30 @@ func TestRefusalsHaveCodes(t *testing.T) {
 	wantCode(t, "a member without a cluster", err, codes.Unavailable)
 }
 
+func get(t *testing.T, p *process, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	p.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+	return w
+}
+
+func TestMemberIsReadyOnceItHasALeader(t *testing.T) {
+	if w := get(t, newProcess(t), "/ready"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("a member without a cluster answers %d", w.Code)
+	}
+	p, _ := newLeader(t)
+	if w := get(t, p, "/ready"); w.Code != http.StatusOK {
+		t.Errorf("a leader answers %d", w.Code)
+	}
+}
+
 func TestSessionsAreLimited(t *testing.T) {
 	_, c := newLeader(t, func(c *Config) { c.Sessions.Clients = 1 })
 	openSession(t, c, schedulerv1.Owner_OWNER_CLIENT)
 	_, err := c.OpenSession(t.Context(), &schedulerv1.OpenSessionRequest{Owner: schedulerv1.Owner_OWNER_CLIENT})
 	wantCode(t, "one session too many", err, codes.ResourceExhausted)
 }
+
 func TestMetrics(t *testing.T) {
 	p, c := newLeader(t)
 	client := openSession(t, c, schedulerv1.Owner_OWNER_CLIENT)
@@ -190,8 +208,7 @@ func TestMetrics(t *testing.T) {
 	if _, err := c.SubmitWorkflow(t.Context(), &schedulerv1.SubmitWorkflowRequest{Session: client, Seq: 1, Tasks: tasks}); err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	p.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	w := get(t, p, "/metrics")
 	for _, want := range []string{"# TYPE schedd_leader gauge\nschedd_leader 1\n", "\nschedd_workflows 1\n", "\nschedd_ready_tasks 2\n"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%q is missing in\n%s", want, w.Body)

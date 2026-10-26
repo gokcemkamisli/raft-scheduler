@@ -8,8 +8,25 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
 
-// ServeHTTP answers with the metrics in the text format of Prometheus.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// Handler serves /metrics in the text format of Prometheus, and /ready for probes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", s.serveMetrics)
+	mux.HandleFunc("GET /ready", s.serveReady)
+	return mux
+}
+
+// serveReady succeeds if the member belongs to a cluster and hears its leader.
+func (s *Server) serveReady(w http.ResponseWriter, r *http.Request) {
+	ready, err := callMember(r.Context(), s, 0, func(m *member, done func(bool, error)) {
+		done(m.raft.Status().Leader != 0, nil)
+	})
+	if err != nil || !ready {
+		http.Error(w, "no leader", http.StatusServiceUnavailable)
+	}
+}
+
+func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	text, err := runInLoop(r.Context(), s, 0, func(done func(string, error)) error {
 		done(s.metrics(), nil)
 		return nil

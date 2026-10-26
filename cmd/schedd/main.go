@@ -28,8 +28,8 @@ func main() {
 func run() error {
 	c := server.Config{Scheduler: sched.DefaultSettings(), Sessions: session.DefaultSettings(), Log: slog.Default()}
 	listen := flag.String("listen", ":7000", "address to listen at")
-	metrics := flag.String("metrics", "", "address to serve /metrics at, or nothing")
-	flag.StringVar(&c.Dir, "data", "", "directory of this member, which no other member may ever use")
+	metrics := flag.String("metrics", "", "address to serve /metrics and /ready at, or nothing")
+	flag.StringVar(&c.Dir, "data", "", "existing directory of this member, which no other member may ever use")
 	flag.StringVar(&c.Address, "address", "", "address at which the other members reach this one")
 	flag.DurationVar(&c.Timing.ElectionTimeout, "election-timeout", time.Second, "the same on every member")
 	flag.DurationVar(&c.Timing.HeartbeatInterval, "heartbeat", 100*time.Millisecond, "the same on every member")
@@ -54,9 +54,7 @@ func run() error {
 		return err
 	}
 	if *metrics != "" {
-		mux := http.NewServeMux()
-		mux.Handle("GET /metrics", s)
-		h := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+		h := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: time.Second}
 		l, err := net.Listen("tcp", *metrics)
 		if err != nil {
 			return err
