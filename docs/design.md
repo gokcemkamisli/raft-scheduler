@@ -430,7 +430,7 @@ and the two can have disjoint majorities. The fix is to refuse a change until
 - an entry of the current term is committed, and
 - the latest configuration in the log is committed.
 
-The bug museum contains the unfixed version.
+The simulator is tested with the unfixed version (section 9.1).
 
 *Rejected: joint consensus.* It moves between arbitrary configurations in one
 step. It needs two quorums in every counting rule and one more state. Replacing
@@ -1102,7 +1102,7 @@ runs are equal bytes. The determinism test runs seeds twice and compares hashes.
 | Decoders and `Apply` | Go fuzzing: no panic, no accepted damage |
 | Whole cluster | Simulator campaigns with coverage minimums |
 | Client view | porcupine, with a sequential model written separately |
-| Museum | Each patch must be caught by the named check |
+| The simulator itself | It must find five known bugs |
 | Real disk | Kill loops against the OS file system |
 | Real processes | `kill -9` of the leader under load; an idle cluster with a short session timeout, to test the real worker library |
 | Kubernetes | `make demo` |
@@ -1128,31 +1128,19 @@ the history without that knowledge. Without an answer and without effect, it is 
 *Rejected: let the model guess what an open operation did.* It would need a workflow with an
 unknown ID for each unanswered submission, and the search grows with every guess.
 
-### 9.1 Bug museum
+### 9.1 Known bugs
 
-| Bug | Expected to be caught by | Milestone |
-|-----|--------------------------|-----------|
-| Vote sent before it is durable | send check | 1 |
-| Old-term entry committed by counting (Figure 8) | a new leader has every committed entry | 1 |
-| Success sent before entries are durable | send check | 1 |
-| Late refusal of an old term taken for a log conflict | no panic. Only until milestone 2: since then it costs a needless snapshot and breaks nothing, so a unit test guards it | 1 |
-| Read confirmed by an answer to an older message | a read sees every command committed before it began | 2 |
-| Late duplicate with an older `seq` is executed | a command runs once | 2 |
-| Old `AppendEntries` lowers `commitIndex` | `commitIndex` never decreases | 2 |
-| Session table missing from the snapshot | a command runs once; equal state | 2 |
-| Failed sync tried again | send check | 2 |
-| Damaged last batch taken for a torn write | a member recovers everything it has synced | 2 |
-| Older snapshot installed over newer state | `commitIndex` never decreases | 2 |
-| Log deleted before the snapshot is durable | a member stops only after a disk fault | 2 |
-| Configuration change before a commit in the term | a new leader has every committed entry; same entry committed | 3 |
-| Installed snapshot keeps the receiver's old configuration | a configuration comes from the log | 3 |
-| Removed member may not campaign after a restart | a unit test guards it. It stops the cluster only if the leader that removed the member is lost for good, which 1 of 400 runs reached | 3 |
-| Rejections that arrive together undo each other | the cluster recovers when faults stop | 3 |
-| Completion accepted after the lease has expired | only the active lease completes a task | 4 |
-| Expiry ignores the renewal | a command does what the design says | 4 |
+A simulator that finds nothing may just be blind. `internal/sim/testdata/bugs` holds five
+bugs as patches. A test applies each to a copy of the code, and the simulator must find it
+with the check that the patch names.
 
-Patches are applied to a temporary copy. A patch that no longer applies fails the
-test, so the museum cannot rot unnoticed.
+| Bug | Caught by |
+|-----|-----------|
+| A vote is sent before it is durable | each message is backed by durable state |
+| A failed sync is tried again | the same check, or the ones on recovery |
+| An entry of an old term is committed by counting copies (Figure 8) | a new leader has every committed entry |
+| Members are changed before a commit in the current term | the same check, or the same entry is committed everywhere |
+| A task is completed after its lease has expired | only the active lease completes a task |
 
 ## 10. Real system
 

@@ -1,6 +1,4 @@
-// Package museum holds classic bugs as patches. The simulator must catch each with the check
-// that its patch names.
-package museum
+package sim
 
 import (
 	"os"
@@ -12,16 +10,16 @@ import (
 	"testing"
 )
 
-func TestSimulatorCatchesEveryBug(t *testing.T) {
+func TestSimulatorCatchesKnownBugs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and simulates a copy of the repository for every bug")
 	}
-	patches, err := filepath.Glob("*.patch")
+	patches, err := filepath.Glob("testdata/bugs/*.patch")
 	if err != nil || len(patches) == 0 {
 		t.Fatalf("no patches found: %v", err)
 	}
 	for _, name := range patches {
-		t.Run(strings.TrimSuffix(name, ".patch"), func(t *testing.T) {
+		t.Run(strings.TrimSuffix(filepath.Base(name), ".patch"), func(t *testing.T) {
 			t.Parallel()
 			patch, err := os.ReadFile(name)
 			if err != nil {
@@ -70,12 +68,12 @@ func TestSimulatorCatchesEveryBug(t *testing.T) {
 func copyRepository(t *testing.T, dir string) {
 	t.Helper()
 	for _, part := range []string{"internal", "cmd"} {
-		if err := os.CopyFS(filepath.Join(dir, part), os.DirFS(filepath.Join("..", part))); err != nil {
+		if err := os.CopyFS(filepath.Join(dir, part), os.DirFS(filepath.Join("../..", part))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, name := range []string{"go.mod", "go.sum"} {
-		content, err := os.ReadFile(filepath.Join("..", name))
+		content, err := os.ReadFile(filepath.Join("../..", name))
 		if err != nil {
 			t.Fatal(err)
 		}
