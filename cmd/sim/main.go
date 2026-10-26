@@ -23,14 +23,11 @@ func main() {
 	seed := flag.Uint64("seed", 1, "seed of a single run")
 	planFile := flag.String("plan", "", "file with the plan of a single run")
 	traceFile := flag.String("trace", "", "file for the trace of a single run")
-	behavior := flag.String("behavior", "", "file for what the schedulers of the campaign did, as input for model/Trace.tla")
 	shrunk := flag.String("shrunk", "failure.json", "file for the smallest failing plan")
 	flag.Parse()
 
 	var err error
-	if *behavior != "" {
-		err = writeBehavior(*behavior, *runs)
-	} else if *runs > 0 {
+	if *runs > 0 {
 		err = campaign(*profile, *runs, *least, *shrunk)
 	} else {
 		err = single(*profile, *seed, *planFile, *traceFile)
@@ -39,22 +36,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "sim:", err)
 		os.Exit(1)
 	}
-}
-
-func writeBehavior(file string, runs int) error {
-	var plans []sim.Plan
-	for i := range runs {
-		p, err := sim.NewPlan(sim.Profiles()[i%len(sim.Profiles())], uint64(i+1))
-		if err != nil {
-			return err
-		}
-		plans = append(plans, p)
-	}
-	module, err := sim.Behavior(plans)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(file, module, 0o600)
 }
 
 func campaign(profile string, runs, least int, shrunk string) error {

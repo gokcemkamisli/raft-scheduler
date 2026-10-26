@@ -6,7 +6,7 @@ import "google/protobuf/duration.proto";
 
 option go_package = "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1;schedulerv1";
 
-// See docs/design.md, section 11: only some status codes are answers. After any other one the
+// See docs/design.md, section 10: only some status codes are answers. After any other one the
 // caller repeats the same request, with the same seq.
 service SchedulerService {
   rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);

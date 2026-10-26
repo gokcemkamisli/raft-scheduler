@@ -1,6 +1,4 @@
 /tools/bin/
-/tools/*.jar
 /notes/
 /.traces/
 .DS_Store
-model/TraceData.tla

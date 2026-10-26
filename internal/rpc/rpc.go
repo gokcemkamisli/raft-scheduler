@@ -86,7 +86,7 @@ func (c *Cluster) Close() error {
 	return err
 }
 
-// answers are explained in docs/design.md, section 11.
+// answers are explained in docs/design.md, section 10.
 var answers = []codes.Code{codes.OK, codes.InvalidArgument, codes.NotFound, codes.FailedPrecondition, codes.ResourceExhausted, codes.Aborted}
 
 func answered(err error) bool { return slices.Contains(answers, status.Code(err)) }

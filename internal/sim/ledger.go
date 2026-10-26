@@ -19,7 +19,6 @@ type ledger struct {
 	limits    session.Settings
 	sessions  map[uint64]*account
 	workflows map[uint64]*plannedWorkflow
-	ran       []Applied // The oracle compares every result with that of the scheduler.
 }
 
 type account struct {
@@ -121,9 +120,7 @@ func (l *ledger) record(index uint64, command []byte) sched.Result {
 	if err != nil {
 		return sched.Result{Status: sched.Invalid}
 	}
-	r := l.run(index, c)
-	l.ran = append(l.ran, Applied{c, r})
-	return r
+	return l.run(index, c)
 }
 
 func (l *ledger) run(index uint64, c sched.Command) sched.Result {

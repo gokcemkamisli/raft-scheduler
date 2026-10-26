@@ -43,7 +43,6 @@ type Result struct {
 	Coverage  map[Situation]int
 	Committed int
 	History   []Operation
-	Applied   []Applied
 }
 
 type world struct {
@@ -139,7 +138,7 @@ func Run(p Plan, trace io.Writer) Result {
 		e.do()
 	}
 	w.oracle.checkRecovered()
-	return Result{Violation: w.oracle.violation, Coverage: w.coverage, Committed: len(w.oracle.committed), History: w.answered(), Applied: w.oracle.ledger.ran}
+	return Result{Violation: w.oracle.violation, Coverage: w.coverage, Committed: len(w.oracle.committed), History: w.answered()}
 }
 
 func (w *world) start(n *node) {

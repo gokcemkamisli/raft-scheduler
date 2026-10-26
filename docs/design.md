@@ -1094,40 +1094,7 @@ Every other line is one event:
 `restart`, `fault`, `timer`, `client`, `violation`. Field order is fixed, so equal
 runs are equal bytes. The determinism test runs seeds twice and compares hashes.
 
-The replay viewer, the conformance check and the coverage counters all read this
-one format.
-
-## 9. Formal model
-
-`model/Lease.tla`, written before `internal/sched`.
-
-It abstracts Raft to what section 1.1 promises: a sequence of applied commands.
-Proposals wait in a set. A step applies any one of them, and may do so again, because
-the log can hold copies, or drops it for good. An expiry proposed by a deposed leader
-can therefore still arrive. A failover needs no step of its own: it only delays timers,
-and in the model a timer may fire at any moment after it is armed.
-
-Variables: tasks with lease, token and renewal; proposals in flight; what each
-worker believes; the highest token seen by one outside resource.
-
-Properties: at most one accepted completion per lease, and at most one successful one
-per task; an accepted completion holds the active lease; tokens grow; an expiry that observed an old renewal has no
-effect; the resource never accepts a token lower than one it has seen. One
-property is expected to **fail** and is kept to document section 7.5: "the resource
-never accepts a write from a worker without a lease".
-
-A constant removes the fencing check. TLC must then report a counterexample. The actions
-note what they found in history variables, and the properties speak about those notes.
-A property that repeated the condition of an action would hold whatever the action does.
-
-**Conformance.** `model/Trace.tla` follows what simulated schedulers did. An accepted command
-must be a step of the model with the same token, which is a rank among all tokens, and a refused one must not be possible in
-the model at that moment. TLC stops at the first event that fits neither. The model knows
-tasks but no workflows, so the simulator writes only workflows with a single task, for which
-both are the same. This ties the code to the model for the runs that are checked. It is not a
-proof that the code refines the model.
-
-## 10. Test plan
+## 9. Test plan
 
 | Layer | Method |
 |-------|--------|
@@ -1161,7 +1128,7 @@ the history without that knowledge. Without an answer and without effect, it is 
 *Rejected: let the model guess what an open operation did.* It would need a workflow with an
 unknown ID for each unanswered submission, and the search grows with every guess.
 
-### 10.1 Bug museum
+### 9.1 Bug museum
 
 | Bug | Expected to be caught by | Milestone |
 |-----|--------------------------|-----------|
@@ -1187,7 +1154,7 @@ unknown ID for each unanswered submission, and the search grows with every guess
 Patches are applied to a temporary copy. A patch that no longer applies fails the
 test, so the museum cannot rot unnoticed.
 
-## 11. Real system
+## 10. Real system
 
 - **Raft transport**: one gRPC stream per direction and peer, with a bounded queue.
   When the queue is full, messages are dropped. Raft already handles loss. An entry that a
@@ -1222,7 +1189,7 @@ test, so the museum cannot rot unnoticed.
 - **Shutdown**: transfer leadership, finish the turn, close the connections, exit. Skipping this is safe; it only shortens the interruption.
 - **Metrics**: Prometheus text format, written with the standard library.
 
-### 11.1 Kubernetes
+### 10.1 Kubernetes
 
 A StatefulSet with one volume per pod, a headless Service with
 `publishNotReadyAddresses: true` so that peers find each other before they are
@@ -1238,7 +1205,7 @@ proves that the worker reaches no member.
 *Rejected: a NetworkPolicy.* Its implementation in kind accepts packets of established
 connections, so a gRPC stream might survive it.
 
-## 12. Measurements
+## 11. Measurements
 
 An open-loop generator sends at a fixed rate and measures from the time each
 request was **due**, so a stalled server is not hidden by a waiting client.
@@ -1246,17 +1213,15 @@ Failover time is measured from killing the leader to the first command accepted
 by the next one, over many kills. Hardware, command and raw data are published
 with every number.
 
-## 13. Open risks
+## 12. Open risks
 
 | Risk | Plan |
 |------|------|
 | Encoding the whole state in one turn may stall the loop | Measured in milestone 4: 62 MiB of workflows take 11 to 30 ms, far less than an election timeout. |
 | 4 KiB per batch wastes space with small batches | Measure write amplification in milestone 7. |
-| The model may be too large for TLC with useful bounds | Start with 1 task, 2 workers, 3 tokens. Document the size that finishes. |
-| Conformance checking may be slow | Check a sample of traces per campaign. |
 | Checking encoded state after every entry may slow the simulator | Sample by index, the same indices on all members. |
 
-## 14. Credits
+## 13. Credits
 
 Ideas, not code:
 
