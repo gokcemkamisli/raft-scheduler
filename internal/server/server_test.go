@@ -209,6 +209,39 @@ func TestMissingDirectoryIsNotANewMember(t *testing.T) {
 		t.Error("a missing directory was accepted")
 	}
 }
+
+func TestSettingsOfTheClusterOutliveTheFlags(t *testing.T) {
+	p, _ := newLeader(t)
+	p.config.Scheduler.LeaseDuration = time.Hour
+	p.restart(t)
+	leaderOf(t, p)
+	if got, want := inLoop(p, func() time.Duration { return p.member.scheduler.LeaseDuration() }), sched.DefaultSettings().LeaseDuration; got != want {
+		t.Errorf("the lease lasts %v after a restart, want %v like on the other members", got, want)
+	}
+}
+
+func TestOnlyALeaderBindsANewMember(t *testing.T) {
+	p := newProcess(t)
+	me := p.identity.Member
+	step := func(m raft.Message) (cluster uint64) {
+		return inLoop(p, func() uint64 {
+			if err := p.step(77, "127.0.0.1:1", m); err != nil {
+				t.Error(err)
+			}
+			return p.identity.Cluster
+		})
+	}
+	if got := step(raft.Message{From: 1, To: me, Term: 1, Body: raft.RequestVote{}}); got != 0 {
+		t.Errorf("a candidate has bound the member to cluster %d", got)
+	}
+	if got := step(raft.Message{From: 1, To: me + 1, Term: 1, Body: raft.AppendEntries{}}); got != 0 {
+		t.Errorf("a message to another member has bound this one to cluster %d", got)
+	}
+	if got := step(raft.Message{From: 1, To: me, Term: 1, Body: raft.AppendEntries{}}); got != 77 {
+		t.Errorf("a leader has bound the member to cluster %d, want 77", got)
+	}
+}
+
 func TestInterruptedBootstrapIsFinished(t *testing.T) {
 	p := newProcess(t)
 	if err := inLoop(p, func() error { return p.create(1, raft.Member{ID: p.identity.Member, Address: p.Address}) }); err != nil {

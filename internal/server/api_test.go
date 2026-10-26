@@ -148,6 +148,8 @@ func TestRefusalsHaveCodes(t *testing.T) {
 	_, err = c.RemoveMember(ctx, &schedulerv1.RemoveMemberRequest{Id: 5})
 	wantCode(t, "removing a stranger", err, codes.FailedPrecondition)
 
+	_, err = c.CancelWorkflow(ctx, &schedulerv1.CancelWorkflowRequest{Session: client, Seq: 1})
+	wantCode(t, "a command that comes too late", err, codes.Aborted)
 	if _, err := c.CloseSession(ctx, &schedulerv1.CloseSessionRequest{Session: client}); err != nil {
 		t.Error(err)
 	}
@@ -161,10 +163,26 @@ func TestRefusalsHaveCodes(t *testing.T) {
 		t.Errorf("%d requests wait after a refusal, want %d", got, maxRequests)
 	}
 
+	p.requests.Store(0)
+	p.requestBytes.Store(maxRequestBytes)
+	_, err = c.SubmitWorkflow(ctx, &schedulerv1.SubmitWorkflowRequest{Session: client, Seq: 9, Tasks: []*schedulerv1.TaskSpec{{Type: "a", MaxAttempts: 1}}})
+	wantCode(t, "some bytes too many", err, codes.Unavailable)
+	_, err = c.ClaimTask(ctx, &schedulerv1.ClaimTaskRequest{Session: client, Seq: 9, Types: []string{"a"}})
+	wantCode(t, "a claim too many", err, codes.Unavailable)
+	_, err = c.CompleteTask(ctx, &schedulerv1.CompleteTaskRequest{Session: client, Seq: 9})
+	wantCode(t, "a result too many", err, codes.Unavailable)
+	p.requestBytes.Store(0)
+
 	_, err = newProcess(t).dial(t).GetWorkflow(ctx, &schedulerv1.GetWorkflowRequest{})
 	wantCode(t, "a member without a cluster", err, codes.Unavailable)
 }
 
+func TestSessionsAreLimited(t *testing.T) {
+	_, c := newLeader(t, func(c *Config) { c.Sessions.Clients = 1 })
+	openSession(t, c, schedulerv1.Owner_OWNER_CLIENT)
+	_, err := c.OpenSession(t.Context(), &schedulerv1.OpenSessionRequest{Owner: schedulerv1.Owner_OWNER_CLIENT})
+	wantCode(t, "one session too many", err, codes.ResourceExhausted)
+}
 func TestMetrics(t *testing.T) {
 	p, c := newLeader(t)
 	client := openSession(t, c, schedulerv1.Owner_OWNER_CLIENT)
