@@ -1,9 +1,5 @@
 # Design
 
-Status: approved. "Will" and "must" mark intentions; a claim becomes a fact only
-when `PLAN.md` records the command that showed it. `PLAN.md` also lists the
-milestones this document refers to by number, and what is implemented so far.
-
 Paper references (§) are to the extended Raft paper, "In Search of an
 Understandable Consensus Algorithm". "Thesis" is Ongaro's dissertation,
 "Consensus: Bridging Theory and Practice".
@@ -240,8 +236,8 @@ stalls longer than the election timeout is replaced, which is what a user wants.
 
 *Rejected: asynchronous storage with a completion per write.* It hides short disk
 stalls and can raise throughput. It also makes "which message waits for which
-write" a graph that must be right at every call site. If measurements in
-milestone 7 show that the sync dominates, this decision is the first to revisit.
+write" a graph that must be right at every call site. If measurements
+show that the sync dominates, this decision is the first to revisit.
 
 *Rejected: a goroutine per concern (apply, snapshot, send).* The simulator would
 then test a different interleaving model from the one that ships.
@@ -975,7 +971,7 @@ window that no scheduler can close:
 
 In the second case the new holder's write comes later and wins, so the final state
 belongs to the newest writer. But the resource did accept a write from a worker
-without a lease. `internal/fencedstore` will show both orders in tests.
+without a lease. The tests of `internal/fencedstore` show both orders.
 
 ## 8. Simulation
 
@@ -986,7 +982,7 @@ and store are the shipping code.
 What is **not** covered: the gRPC layer and the public `client` and `worker`
 libraries. They use goroutines and real time. Simulated clients and workers speak
 the same commands and behave worse than real ones: they retry late, ignore
-cancellation and report completions after their lease ended. Milestone 5 tests the
+cancellation and report completions after their lease ended. `cmd/schedd` tests the
 real libraries with real processes.
 
 ### 8.1 Seeds, plans and shrinking
@@ -1044,7 +1040,7 @@ Situations are named predicates over the trace. A run counts the ones it reaches
 
 Each profile weights the generator towards some of these. The campaign runner
 picks the profile for each seed; a run depends only on its own seed and profile.
-A milestone sets a minimum count per situation, and **a situation that is not
+`make sim` sets a minimum count per situation, and **a situation that is not
 reached fails the campaign**, just as a broken invariant does.
 
 ### 8.4 Oracle
@@ -1205,8 +1201,8 @@ with every number.
 
 | Risk | Plan |
 |------|------|
-| Encoding the whole state in one turn may stall the loop | Measured in milestone 4: 62 MiB of workflows take 11 to 30 ms, far less than an election timeout. |
-| 4 KiB per batch wastes space with small batches | Measure write amplification in milestone 7. |
+| Encoding the whole state in one turn may stall the loop | Measured: 62 MiB of workflows take 11 to 30 ms, far less than an election timeout. |
+| 4 KiB per batch wastes space with small batches | Measure the write amplification. |
 | Checking encoded state after every entry may slow the simulator | Sample by index, the same indices on all members. |
 
 ## 13. Credits
