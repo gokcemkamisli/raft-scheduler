@@ -60,6 +60,10 @@ func newMember(t *testing.T, flags ...string) *member {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	log, err := os.Create(filepath.Join(dir, "log"))
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +74,7 @@ func newMember(t *testing.T, flags ...string) *member {
 	}
 	m := &member{
 		address: address, log: log, api: schedulerv1.NewOperatorServiceClient(connection),
-		args: append([]string{"-listen", address, "-address", address, "-data", filepath.Join(dir, "data"), "-poll", "2s"}, flags...),
+		args: append([]string{"-listen", address, "-address", address, "-data", data, "-poll", "2s"}, flags...),
 	}
 	m.start(t)
 	t.Cleanup(func() {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -193,6 +194,21 @@ func TestTimingWithoutRoomForALostHeartbeatIsRefused(t *testing.T) {
 	}
 }
 
+func TestDurationsMustBePositive(t *testing.T) {
+	c := newProcess(t).config
+	c.Dir, c.Scheduler.LeaseDuration = t.TempDir(), -time.Second
+	if _, err := New(c); err == nil {
+		t.Error("a negative lease was accepted, which no member could restore")
+	}
+}
+
+func TestMissingDirectoryIsNotANewMember(t *testing.T) {
+	c := newProcess(t).config
+	c.Dir = filepath.Join(t.TempDir(), "not mounted")
+	if _, err := New(c); err == nil {
+		t.Error("a missing directory was accepted")
+	}
+}
 func TestInterruptedBootstrapIsFinished(t *testing.T) {
 	p := newProcess(t)
 	if err := inLoop(p, func() error { return p.create(1, raft.Member{ID: p.identity.Member, Address: p.Address}) }); err != nil {

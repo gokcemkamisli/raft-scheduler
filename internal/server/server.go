@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -79,13 +80,24 @@ type member struct {
 	stop      context.CancelFunc
 }
 
-// New opens the data directory and locks it against other processes.
-func New(c Config) (*Server, error) {
+func (c Config) validate() error {
 	if c.Timing.HeartbeatInterval < time.Millisecond || c.Timing.ElectionTimeout < 2*c.Timing.HeartbeatInterval {
-		return nil, fmt.Errorf("bad timing %+v: a follower must be able to miss a heartbeat", c.Timing)
+		return fmt.Errorf("bad timing %+v: a follower must be able to miss a heartbeat", c.Timing)
+	}
+	if min(c.PollTime, c.Scheduler.LeaseDuration, c.Scheduler.Retention, c.Sessions.Timeout) <= 0 {
+		return errors.New("poll time, lease, retention and session timeout must be positive")
+	}
+	return nil
+}
+
+// New opens the data directory and locks it against other processes. The directory must exist: a
+// volume that is not mounted must not look like a new member.
+func New(c Config) (*Server, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
 	}
 	s := &Server{Config: c, started: time.Now(), inputs: make(chan func() error, waitingInputs), stopped: make(chan struct{})}
-	if err := os.MkdirAll(string(s.state()), 0o700); err != nil {
+	if err := os.Mkdir(string(s.state()), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
 	lock, err := os.OpenFile(filepath.Join(c.Dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
