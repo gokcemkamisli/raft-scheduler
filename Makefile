@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help fmt lint proto test sim model
+.PHONY: help fmt lint proto test sim model demo
 
 help: ## Show the targets
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "%-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -19,6 +19,9 @@ test: ## Run all tests with the race detector
 
 sim: ## Simulate 4000 clusters and check that every situation occurs often enough
 	go run ./cmd/sim -runs 4000 -least 20
+
+demo: ## Run a cluster on local Kubernetes and break it; needs docker, kind and kubectl
+	go run ./cmd/demo
 
 JAVA ?= /opt/homebrew/opt/openjdk/bin/java
 TLC = cd model && $(JAVA) -XX:+UseParallelGC -cp ../tools/tla2tools.jar tlc2.TLC -workers auto -metadir $$(mktemp -d)

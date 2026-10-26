@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: worker}
+  template:
+    metadata:
+      labels: {app: worker}
+    spec:
+      securityContext: {runAsNonRoot: true}
+      containers:
+        - name: worker
+          image: raft-scheduler:demo
+          imagePullPolicy: Never
+          command: [/bin/demoworker]
+          args: ["-members=schedd-0.schedd:7000,schedd-1.schedd:7000,schedd-2.schedd:7000,schedd-3.schedd:7000,schedd-4.schedd:7000"]

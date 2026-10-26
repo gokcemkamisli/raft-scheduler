@@ -173,6 +173,8 @@ synced sector into zeros.
 | `worker` | Public library: runs handlers under leases | no | `internal/pb/scheduler/v1` `internal/rpc` |
 | `cmd/sim` | Runs simulations | no | `internal/sim` |
 | `cmd/schedd` | The server | no | `internal/server` `internal/session` `internal/sched` |
+| `cmd/demo` | Runs a cluster on local Kubernetes and breaks it | no | |
+| `cmd/demoworker` | The worker of the demo | no | `worker` |
 | `cmd/schedctl` | The command line client | no | `client` `internal/pb/scheduler/v1` `internal/rpc` |
 
 `internal/arch` reads this table and fails if a package imports something else from
@@ -1188,7 +1190,14 @@ test, so the museum cannot rot unnoticed.
 ## 11. Real system
 
 - **Raft transport**: one gRPC stream per direction and peer, with a bounded queue.
-  When the queue is full, messages are dropped. Raft already handles loss.
+  When the queue is full, messages are dropped. Raft already handles loss. An entry that a
+  follower cannot receive would block every later one, so all commands, type names and
+  addresses have limits well below the 4 MiB of a gRPC message.
+- **Names** are looked up by the operating system at each connection. The resolver of gRPC
+  also asks for a TXT record, which took 10 s in Kubernetes, and may keep the address of a
+  pod that has moved.
+- **Data directory**: it must exist. Otherwise a volume that is not mounted would look like a
+  new member, and a directory that the server creates would need a sync of its parent.
 - **Client API**: unary calls. Clients try members until one is the leader. There are only
   a few members, so an answer does not say which one leads. The codes below are answers.
   Every other one, also from gRPC itself, says nothing about the request, and the caller
@@ -1205,9 +1214,12 @@ test, so the museum cannot rot unnoticed.
 - **Back pressure**: the requests that wait for an answer are bounded, by number and by
   bytes. Beyond that, they are refused before they are proposed. A request counts until its
   entry is applied or lost, also after its caller has gone, so this bounds the uncommitted
-  part of the log too.
-- **Shutdown**: stop accepting requests, transfer leadership, finish the turn,
-  exit. Skipping this is safe; it only shortens the interruption.
+  part of the log too. Only a claim that still waits for a task is dropped with its caller,
+  because it would take a task that nobody runs.
+- **A disk that hangs** stops the loop, but not the process, which still answers pings. After
+  an election timeout without a turn, requests are answered `Unavailable`, so callers look for
+  the next leader.
+- **Shutdown**: transfer leadership, finish the turn, close the connections, exit. Skipping this is safe; it only shortens the interruption.
 - **Metrics**: Prometheus text format, written with the standard library.
 
 ### 11.1 Kubernetes
@@ -1217,12 +1229,14 @@ A StatefulSet with one volume per pod, a headless Service with
 ready, a readiness probe for client traffic only, and a disruption budget of
 `maxUnavailable: 1`. A pod that waits to join is alive but not ready.
 
-A NetworkPolicy is a doubtful tool for the demo partition. In `kube-network-policies`,
-which kind's CNI uses, packets of established connections are accepted by a
-connection tracking rule. A long-lived gRPC stream may therefore survive the
-policy. This will be measured in milestone 6. The fallback is dropping packets in
-the kind node's network namespace. Either way, the demo first proves that the
-partition blocks traffic.
+The readiness probe asks whether the member hears a leader. There is no liveness probe: a
+member stops by itself after an error, and a restart does not repair a slow disk.
+
+The demo cuts a worker off with rules in the kind node that drop every packet of its pod, and first
+proves that the worker reaches no member.
+
+*Rejected: a NetworkPolicy.* Its implementation in kind accepts packets of established
+connections, so a gRPC stream might survive it.
 
 ## 12. Measurements
 

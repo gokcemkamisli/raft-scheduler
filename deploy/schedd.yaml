@@ -1,0 +1,65 @@
+# Members find each other by name before they are ready: a new one becomes ready only after it has
+# joined.
+apiVersion: v1
+kind: Service
+metadata:
+  name: schedd
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: schedd}
+  ports:
+    - {name: grpc, port: 7000}
+    - {name: metrics, port: 7001}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: schedd
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app: schedd}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: schedd
+spec:
+  serviceName: schedd
+  replicas: 5
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: schedd}
+  template:
+    metadata:
+      labels: {app: schedd}
+    spec:
+      securityContext: {runAsNonRoot: true, fsGroup: 65532}
+      containers:
+        - name: schedd
+          image: raft-scheduler:demo
+          imagePullPolicy: Never
+          args:
+            - -data=/data
+            - -address=$(POD).schedd:7000
+            - -metrics=:7001
+            - -lease=5s
+          env:
+            - name: POD
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          ports:
+            - containerPort: 7000
+            - containerPort: 7001
+          readinessProbe:
+            httpGet: {path: /ready, port: 7001}
+            periodSeconds: 1
+          volumeMounts:
+            - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}
