@@ -35,7 +35,7 @@ type knownTask struct {
 	result   string
 }
 
-// step reports whether an operation can have had its result (docs/design.md, section 9).
+// step reports whether an operation can have had its result (docs/design.md, section 8.4).
 func (v view) step(op Operation) (bool, view) {
 	if op.Seq == 0 {
 		return v.read(op)

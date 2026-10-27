@@ -101,7 +101,7 @@ func (s *Server) release(bytes int) {
 	s.requestBytes.Add(-int64(bytes))
 }
 
-// codeOf follows the table in docs/design.md, section 10. Unavailable says nothing about the
+// codeOf follows the table in docs/design.md, section 9. Unavailable says nothing about the
 // request, so it is the code of whatever is not named here.
 func codeOf(err error) error {
 	code := codes.Unavailable

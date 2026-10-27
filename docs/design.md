@@ -34,7 +34,8 @@ one seed, on the code that ships, and can be crashed between any two effects.
 | Elections, reads, membership | 4 |
 | Torn writes, damage, failed syncs, snapshots | 6 |
 | Leases, timers, retries, fencing | 7 |
-| How is it tested? | 8, 9, 10 |
+| How is it tested? | 8 |
+| gRPC, Kubernetes, measurements | 9, 10 |
 
 ## 1. What this is
 
@@ -192,7 +193,7 @@ scheduler, and the same observed by the oracle).
 All state of a member belongs to one goroutine. Each turn it
 
 1. takes every input that is waiting and steps the pure core with each. Requests of
-   clients are bounded in bytes (section 10), and those of a leader by the messages it
+   clients are bounded in bytes (section 9), and those of a leader by the messages it
    sends without an answer (section 4.9),
 2. executes the accumulated effects in the order below, as one pass,
 3. runs another pass while the core has new effects,
@@ -427,7 +428,7 @@ and the two can have disjoint majorities. The fix is to refuse a change until
 - an entry of the current term is committed, and
 - the latest configuration in the log is committed.
 
-The simulator is tested with the unfixed version (section 9.1).
+The simulator is tested with the unfixed version (section 8.5).
 
 *Rejected: joint consensus.* It moves between arbitrary configurations in one
 step. It needs two quorums in every counting rule and one more state. Replacing
@@ -548,8 +549,8 @@ split into 512-byte sectors and padded to a multiple of 4096 bytes.
 The checksum covers the rest of the sector. Batch numbers start at 1 and increase
 by one across segments, so a sector is never all zeros. Padding sectors have the
 same header and checksum and carry zeros as data; `sectors` includes them. Padding
-means a page with synced data is never written again. The data of a batch starts
-with its length.
+means a page with synced data is never written again. It wastes space when batches are small; how
+much has not been measured. The data of a batch starts with its length.
 
 A log batch contains `currentTerm`, `votedFor` and zero or more entries. Every
 batch repeats the term and vote, so the last batch alone gives the hard state. An
@@ -807,8 +808,8 @@ If they shared the workflow budget, a full scheduler could refuse the workers th
 would empty it. Workers and clients have separate counts for the same reason.
 `CloseSession` lets a short-lived client give its place back.
 
-The default total is 64 MiB of workflows and a few MiB of sessions.
-Section 13 covers whether one turn can encode that.
+The default total is 64 MiB of workflows and a few MiB of sessions. Encoding 62 MiB of workflows
+in one turn takes 11 to 30 ms, far less than an election timeout.
 
 *Rejected: refuse a completion that does not fit.* The worker would have to retry
 until something else finishes, and if every workflow waits for space, none does.
@@ -980,162 +981,78 @@ In the second case the new holder's write comes later and wins, so the final sta
 belongs to the newest writer. But the resource did accept a write from a worker
 without a lease. The tests of `internal/fencedstore` show both orders.
 
-## 8. Simulation
+## 8. Testing
 
-A run is a cluster, clients and workers inside one goroutine with an event queue
-ordered by virtual time and then by insertion number. The replica, Raft, scheduler
-and store are the shipping code.
+Each rule of the core has a table test, decoders and `Apply` are fuzzed, and `cmd/schedd` tests real
+processes under `kill -9`. This section is about the simulator, which finds what nobody thought of.
 
-What is **not** covered: the gRPC layer and the public `client` and `worker`
-libraries. They use goroutines and real time. Simulated clients and workers speak
-the same commands and behave worse than real ones: they retry late, ignore
-cancellation and report completions after their lease ended. `cmd/schedd` tests the
-real libraries with real processes.
+A run is a cluster with clients and workers inside one goroutine, with an event queue ordered by
+virtual time. Replica, Raft, scheduler and store are the shipping code. gRPC and the public
+libraries are **not** covered, because they use goroutines and real time. Simulated clients behave
+worse than real ones: they retry late, ignore cancellation and report after their lease has ended.
 
-### 8.1 Seeds, plans and shrinking
+### 8.1 Plans
 
-A run is a function of the build, the configuration and a **plan**. The plan is a
-list of faults, generated from `(seed, profile)` before the run starts. Two kinds:
+A run is a function of the build and a **plan**, a list of faults that is generated from
+`(seed, profile)` before the run starts. A fault has a time ("drop B to C from 3.2 s to 5.0 s") or
+a trigger ("cut power the second time a leader is between stage 1 and stage 2"). A failure prints
+the command that repeats it, and delta debugging removes the faults that it does not need.
 
-- timed: "from 3.2 s to 5.0 s, drop B to C";
-- triggered: "the second time a leader is between stage 1 and stage 2, cut power".
+Three rules were learned from bugs that the simulator had missed:
 
-Message delays come from a hash of the seed, the link and the message's number on
-that link, not from a shared random stream. Removing one fault then leaves the
-rest of the run mostly unchanged, which shrinking needs.
-
-Requests of clients travel like messages: they are delayed, lost, duplicated and late.
-Without that, a copy of a command never arrives after a later one.
-
-In the `steady` profile, and in a third of the other runs, every message takes the same time,
-as on a good connection. Then messages that are sent together arrive together and are handled in one turn. With only
-random delays the simulator missed a leader that repeated the same entries for ever,
-because the answers of one turn undid each other.
-
-A cut link also loses what is on its way. Otherwise a new leader's first messages always
-reach everyone, and the entry that only one member has, which Figure 8 needs, never
-exists. A small share of the messages is late by up to four seconds, so that it arrives
-several elections after it was sent. A **slow** member gets its messages later and later,
-like behind a queue that fills up. If it is the leader and can no longer send, old answers
-keep it from stepping down while the others elect a new leader. A **stall** delays a process while its clock runs
-on, a **suspend** stops the clock too.
-
-A failure prints one replay command. Shrinking applies delta debugging to the
-plan and accepts a smaller plan only if the **same** invariant fails. The result is
-a plan file that replays with one command.
+- Message delays come from a hash of seed, link and message number, not from one random stream.
+  Removing a fault then leaves the rest of the run mostly unchanged, which shrinking needs.
+- In a third of the runs every message takes the same time. Only then are messages that were sent
+  together handled in one turn, where the answers of one turn once undid each other.
+- A cut link loses what is on its way, and a few messages are late by seconds, several elections
+  after they were sent. Otherwise the entry that only one member has, which Figure 8 needs, never
+  exists.
 
 ### 8.2 The simulated disk
 
-It keeps two views: what a process reads now, and per sector what could survive.
-Power loss picks old or new for each unsynced sector, and a subset of unsynced
-directory operations. A process crash keeps the first view. After a
-failed sync of a file nothing that is written to it becomes durable any more, although
-the process still reads it and later syncs succeed. A failed directory sync makes a
-random part of the changes durable and forgets the others in the same way.
+It keeps what a process reads now and what is certain to survive. Power loss picks old or new for
+each unsynced sector, and a subset of the unsynced directory operations. After a failed sync,
+nothing that is added to the file becomes durable any more, although later syncs succeed. A failed
+directory sync makes a random part of the changes durable and forgets the others.
 
-### 8.3 Coverage
+### 8.3 Oracle and coverage
 
-Situations are named predicates over the trace. A run counts the ones it reaches.
+The oracle lives outside the cluster and never forgets. It checks, among others, that
 
-| Area | Situation |
-|------|-----------|
-| Raft | votes in two terms granted in one turn; leader crashes between send and sync; crash with a batch written in part; between sync and reply; an entry of an old term reaches a majority before a newer one is committed (Figure 8); two leaders in different terms at once; a deposed leader with a pending read; a vote split |
-| Disk | power loss at each kind of write, sync, rename, unlink; torn last batch; failed directory sync during an installation, then restart, then power loss; failed sync, then restart, then power loss |
-| Snapshot | crash at each step of saving and installing; installation during a configuration change; duplicated and reordered parts; **a complete older snapshot delivered after the member compacted past it**; an old `AppendEntries` for a compacted prefix; first chunk from a leader of a new term, then a crash; save with an empty log while a vote is granted |
-| Membership | leader lost with an uncommitted configuration; configuration entry truncated; leader removes itself; member restarts with its own uncommitted removal as newest entry; transfer interrupted, and its `TimeoutNow` delivered late |
-| Scheduler | expiry and renewal in flight together, in both orders; attempt that takes too long although it is renewed; completion after reassignment and after a cancellation; claim retried after its answer was lost; claim that finds nothing when it is applied; claim that waits in vain; submission refused for space, and a second copy of it; idle session that ends; too many sessions; finished workflow that is removed |
+- a term has one leader, elected by durable votes, whose log has every entry committed earlier,
+- every message is backed by durable state (section 4.3), and every committed entry by a quorum,
+- members with the same applied index have the same state,
+- every answer is the one of the **ledger**, a second implementation of sessions and scheduler
+  that only has to be right: it keeps no queues or totals, but looks at every workflow each time,
+- no wait ends early on the fastest clock of the cluster, and
+- a member stops only after a disk fault.
 
-Each profile weights the generator towards some of these. The campaign runner
-picks the profile for each seed; a run depends only on its own seed and profile.
-`make sim` sets a minimum count per situation, and **a situation that is not
-reached fails the campaign**, just as a broken invariant does.
+At the end the faults stop. Then the cluster must elect a leader, let every member catch up,
+finish every workflow and complete every replacement. This finds deadlocks that no safety check
+sees.
 
-### 8.4 Oracle
+A run also counts rare situations, such as an entry of an old term on a majority, or an old
+snapshot that arrives after the member has compacted past it. **A campaign fails if a situation
+does not occur often enough,** just as if an invariant were broken.
 
-The oracle lives outside the cluster and never forgets. It records the first
-committed entry at each index, every leader per term, and every acknowledged
-client operation.
+### 8.4 Linearizability
 
-| Check | When |
-|-------|------|
-| At most one leader per term | on election |
-| Leader never overwrites its own entries | on append |
-| Same index and term implies same entry and same predecessor | on append |
-| A leader has a quorum of durable votes, and a member votes once per term | on election, on sync |
-| A new leader's log contains every entry committed in an earlier term. An entry of a later term may be missing: a candidate can sleep on its votes and find out late that it was elected | on election |
-| The same entry is applied at each index everywhere | on apply |
-| A committed entry is durable on a quorum of the configuration the leader used to commit it | on commit |
-| Each message is backed by durable state (section 4.3) | on send |
-| A leader uses the latest configuration in its log, and a durable snapshot has the one committed at its end. The oracle derives both from the entries, not from the member | on election, on recovery and on saving |
-| A leader steps down once its own removal is committed | after each turn |
-| Encoded state is equal at equal applied index | on apply, sampled |
-| Every request gets the answer of the **ledger**, and leaves the workflows in the same state. The ledger is a second implementation of sessions and scheduler that only has to be right: it keeps no queues, totals or tables, but looks at every workflow each time. It covers fencing, tokens, the order of claims, the budget and running once | on apply |
-| Every answer that a client gets is the result of its command, and a member answers each copy of a request once | on answer |
-| No wait ends before its time on the fastest clock of the cluster | on apply |
-| A member's durable snapshot and log still cover every committed entry it has acknowledged | on install and recovery |
-| `commitIndex` and `lastApplied` never decrease within one process lifetime | on change |
-| A member stops only if a disk fault was injected into it | on stop |
+Porcupine looks for an order of the operations that explains every answer a client got. Its model
+knows only what clients can know. No client sees a timer, so a lease may end at any time, but once
+it is known to have ended nothing may be accepted from it. Workflow IDs and tokens are log indices,
+so the order must respect them too.
 
-Every run ends with a healing phase. Faults stop, stopped members with damaged
-disks are replaced, and the cluster must elect a leader, finish every workflow that was
-submitted during the faults, and keep working until the end. Every planned replacement of a member must
-be complete too. This catches deadlocks that safety checks do not see. Fault plans
-damage a minority of the voters' disks. One separate profile damages a majority and
-checks only that the cluster stops and breaks no safety property.
+An operation without an answer may have run, and others may have seen its effect. The recorder
+takes its result from the committed log and leaves it open until the end of the history. This only
+adds constraints. Without an effect it is left out.
 
-### 8.5 Trace format
+*Rejected: let the model guess what an open operation did.* The search grows with every guess.
 
-JSON lines. The first line holds the build, configuration, seed, profile and plan.
-Every other line is one event:
+### 8.5 Known bugs
 
-```json
-{"n":4182,"t":3207115,"node":"c","kind":"send","turn":911,"data":{"type":"AppendEntries","to":"a","term":7}}
-```
-
-`n` is the event number, `t` virtual microseconds. Kinds: `input`, `send`,
-`deliver`, `drop`, `create`, `write`, `sync`, `rename`, `unlink`, `syncdir`, `role`, `commit`, `apply`, `crash`,
-`restart`, `fault`, `timer`, `client`, `violation`. Field order is fixed, so equal
-runs are equal bytes. The determinism test runs seeds twice and compares hashes.
-
-## 9. Test plan
-
-| Layer | Method |
-|-------|--------|
-| Pure Raft and scheduler | Table tests for each rule, named after the behaviour |
-| Decoders and `Apply` | Go fuzzing: no panic, no accepted damage |
-| Whole cluster | Simulator campaigns with coverage minimums |
-| Client view | porcupine, with a sequential model written separately |
-| The simulator itself | It must find five known bugs |
-| Real disk | Kill loops against the OS file system |
-| Real processes | `kill -9` of the leader under load; an idle cluster with a short session timeout, to test the real worker library |
-| Kubernetes | `make demo` |
-
-**Linearizability model.** The simulator records what each client asked for, when it first
-asked, and when it had the first answer. The checker looks for an order of these operations
-that explains every answer. Its model knows only what clients can know. No client sees a
-timer, so a lease may end at any time, and a workflow with an unfinished task may fail at any
-time. But a claim must return a token that is larger than every earlier one, for a task with
-attempts left whose dependencies have succeeded, and once a lease is known to have ended
-nothing may be accepted from it. Workflow IDs and tokens are log indices, so the order must
-respect them too.
-
-The model keeps the last `seq` of each session. An operation can take effect only while no
-later one of its session has. A retry under the same `seq` is part of the same operation.
-Answers that are not results (section 7.4) do not end an operation.
-
-An operation without an answer may have run or not. If it has, others may have seen its
-effect. The recorder then takes its result from the committed log and lets it stay open until
-the end of the history. This only adds constraints: an order that satisfies them also explains
-the history without that knowledge. Without an answer and without effect, it is left out.
-
-*Rejected: let the model guess what an open operation did.* It would need a workflow with an
-unknown ID for each unanswered submission, and the search grows with every guess.
-
-### 9.1 Known bugs
-
-A simulator that finds nothing may just be blind. `internal/sim/testdata/bugs` holds five
-bugs as patches. A test applies each to a copy of the code, and the simulator must find it
-with the check that the patch names.
+A simulator that finds nothing may just be blind. `internal/sim/testdata/bugs` holds five bugs as
+patches. A test applies each to a copy of the code, and the simulator must find it with the check
+that the patch names.
 
 | Bug | Caught by |
 |-----|-----------|
@@ -1145,7 +1062,7 @@ with the check that the patch names.
 | Members are changed before a commit in the current term | the same check, or the same entry is committed everywhere |
 | A task is completed after its lease has expired | only the active lease completes a task |
 
-## 10. Real system
+## 9. Real system
 
 - **Raft transport**: one gRPC stream per direction and peer, with a bounded queue.
   When the queue is full, messages are dropped. Raft already handles loss. An entry that a
@@ -1180,7 +1097,7 @@ with the check that the patch names.
 - **Shutdown**: transfer leadership, finish the turn, close the connections, exit. Skipping this is safe; it only shortens the interruption.
 - **Metrics**: Prometheus text format, written with the standard library.
 
-### 10.1 Kubernetes
+### 9.1 Kubernetes
 
 A StatefulSet with one volume per pod, a headless Service with
 `publishNotReadyAddresses: true` so that peers find each other before they are
@@ -1196,7 +1113,7 @@ proves that the worker reaches no member.
 *Rejected: a NetworkPolicy.* Its implementation in kind accepts packets of established
 connections, so a gRPC stream might survive it.
 
-## 11. Measurements
+## 10. Measurements
 
 The generator is open-loop: it submits at a fixed rate and measures from the time each request was
 **due**, so a stalled server is not hidden by a waiting client. Failover is measured from killing
@@ -1206,15 +1123,7 @@ The results are in the README. The sync dominates: a command waits for the turn 
 for a sync on a majority, and for the sync of the turn in which the leader learns of it. The
 last of these could go if committed entries were applied before the sync. That has not been tried.
 
-## 12. Open risks
-
-| Risk | Plan |
-|------|------|
-| Encoding the whole state in one turn may stall the loop | Measured: 62 MiB of workflows take 11 to 30 ms, far less than an election timeout. |
-| 4 KiB per batch wastes space with small batches | Not measured yet. |
-| Checking encoded state after every entry may slow the simulator | Sample by index, the same indices on all members. |
-
-## 13. Credits
+## 11. Credits
 
 Ideas, not code:
 

@@ -33,7 +33,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// See docs/design.md, section 10: only some status codes are answers. After any other one the
+// See docs/design.md, section 9: only some status codes are answers. After any other one the
 // caller repeats the same request, with the same seq.
 type SchedulerServiceClient interface {
 	OpenSession(ctx context.Context, in *OpenSessionRequest, opts ...grpc.CallOption) (*OpenSessionResponse, error)
@@ -139,7 +139,7 @@ func (c *schedulerServiceClient) CompleteTask(ctx context.Context, in *CompleteT
 // All implementations must embed UnimplementedSchedulerServiceServer
 // for forward compatibility.
 //
-// See docs/design.md, section 10: only some status codes are answers. After any other one the
+// See docs/design.md, section 9: only some status codes are answers. After any other one the
 // caller repeats the same request, with the same seq.
 type SchedulerServiceServer interface {
 	OpenSession(context.Context, *OpenSessionRequest) (*OpenSessionResponse, error)
