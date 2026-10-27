@@ -121,27 +121,16 @@ func (s *slot) execute(ctx context.Context, handler Handler, l *schedulerv1.Clai
 	}
 	// One byte too many is enough for the cluster to refuse the result, which could be huge.
 	result = result[:min(len(result), int(l.GetMaxResultBytes())+1)]
-	patient, cancel := outlive(ctx, duration)
+	// A worker that is stopped still reports, but not for longer than the lease can last.
+	patient, cancel := context.WithCancel(background)
 	defer cancel()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(duration, cancel) })()
 	_, refused := do(patient, s, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.CompleteTaskResponse, error) {
 		return m.CompleteTask(ctx, &schedulerv1.CompleteTaskRequest{Session: id, Seq: seq, Token: l.GetToken(), Success: err == nil, Result: result})
 	})
 	if refused != nil { // Another attempt decides about the task.
 		log.Warn("result not accepted", "error", refused)
 	}
-}
-
-// outlive returns a context that ends some time after ctx.
-func outlive(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	context.AfterFunc(ctx, func() {
-		select {
-		case <-longer.Done():
-		case <-time.After(d):
-			cancel()
-		}
-	})
-	return longer, cancel
 }
 
 // renew returns nil when the handler has returned, or an error when the lease seems lost.
