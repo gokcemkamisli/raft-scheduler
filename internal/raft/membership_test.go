@@ -154,10 +154,14 @@ func TestLearnerIsPromotedOnlyWhenItHasCaughtUp(t *testing.T) {
 	}
 	drain(r)
 	r.Step(r.now, success(3, 0))
-	for range 2 * maxPromotionLag {
+	r.Tick(r.heartbeatDeadline)
+	atHeartbeat := r.log.last().Index
+	r.Tick(r.heartbeatDeadline)
+	for range 1000 {
 		propose(t, r, "")
 	}
 	last := r.log.last().Index
+	r.Step(r.now, success(3, 0))
 	heard := r.now
 	r.followers[4].answered = true
 	for _, tc := range []struct {
@@ -166,9 +170,9 @@ func TestLearnerIsPromotedOnlyWhenItHasCaughtUp(t *testing.T) {
 		lastHeard  time.Duration
 		want       error
 	}{
-		{"far behind", last - maxPromotionLag - 1, heard, ErrNotReady},
+		{"behind for longer than a heartbeat", atHeartbeat - 1, heard, ErrNotReady},
 		{"silent", last, heard - electionTimeout, ErrNotReady},
-		{"a little behind", last - maxPromotionLag, heard, nil},
+		{"behind only what is on its way", atHeartbeat, heard, nil},
 	} {
 		r.followers[4].matchIndex, r.followers[4].lastHeard = tc.matchIndex, tc.lastHeard
 		if _, _, err := r.ProposeChange(Change{Kind: Promote, ID: 4}); !errors.Is(err, tc.want) {

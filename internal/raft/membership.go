@@ -12,9 +12,6 @@ var (
 	ErrImpossibleChange = errors.New("the change does not fit the current members")
 )
 
-// maxPromotionLag bounds what a new voter may lack, because a quorum may depend on it at once.
-const maxPromotionLag = 100
-
 type ChangeKind uint8
 
 const (
@@ -76,11 +73,12 @@ func (r *Raft) after(c Change) (Configuration, error) {
 	return next, nil
 }
 
-// caughtUp requires the entry that added the learner: before that it may belong to no cluster
+// caughtUp measures time, because under load many entries are always on their way. A quorum may
+// depend on the new voter at once. It also requires the entry that added the learner: before that it may belong to no cluster
 // and drop requests for its vote.
 func (r *Raft) caughtUp(id MemberID) bool {
 	matchIndex := r.followers[id].matchIndex
-	return r.answers(id) && matchIndex >= r.log.configurationIndex() && matchIndex+maxPromotionLag >= r.log.last().Index
+	return r.answers(id) && matchIndex >= r.log.configurationIndex() && matchIndex >= r.atHeartbeat[0]
 }
 
 // trackFollowers must run right after an entry was appended: a new follower is sent it at

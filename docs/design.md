@@ -436,9 +436,10 @@ one member at a time does not need it. The cost is that a replacement passes
 through a configuration with an even number of voters.
 
 **Learners** receive the log and do not count in any quorum. The leader refuses
-to promote a learner that has not answered within an election timeout or whose
-`matchIndex` is more than a small bound behind, or below the entry that added it. The
-last condition proves that the learner has installed a snapshot and belongs to the
+to promote a learner that has not answered within an election timeout, that lacks an entry
+from before the last two heartbeats, or that lacks the one that added it. A bound in entries
+would refuse every learner under load, because hundreds are always on their way. The last
+condition proves that the learner has installed a snapshot and belongs to the
 cluster. Otherwise the cluster could need the vote of a member that still ignores
 `RequestVote`. These checks protect progress, not safety.
 

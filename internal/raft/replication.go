@@ -35,6 +35,7 @@ func (r *Raft) becomeLeader() {
 	r.termStart = r.appendAsLeader(EntryNoOp, nil).Index
 	r.trackFollowers()
 	r.heartbeatDeadline = r.now + r.Timing.HeartbeatInterval
+	r.atHeartbeat = [2]uint64{r.termStart, r.termStart}
 }
 
 func (r *Raft) appendAsLeader(kind EntryKind, data []byte) Entry {
@@ -92,6 +93,7 @@ func (r *Raft) passedByFollowers() uint64 {
 // back.
 func (r *Raft) sendHeartbeats() {
 	r.heartbeatDeadline = r.now + r.Timing.HeartbeatInterval
+	r.atHeartbeat = [2]uint64{r.atHeartbeat[1], r.log.last().Index}
 	for _, m := range r.log.configuration().Members {
 		f := r.followers[m.ID]
 		switch {

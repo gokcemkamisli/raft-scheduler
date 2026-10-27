@@ -44,7 +44,8 @@ type Raft struct {
 	// Leader only.
 	followers         map[MemberID]*follower
 	heartbeatDeadline time.Duration
-	termStart         uint64 // index of the no-op
+	atHeartbeat       [2]uint64 // the ends of the log at the last two heartbeats, older first
+	termStart         uint64    // index of the no-op
 	successor         successor
 
 	// round never starts again, or an old answer could confirm a new read.
