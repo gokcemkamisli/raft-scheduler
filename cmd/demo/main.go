@@ -161,16 +161,27 @@ func (d *demo) leader() (pod string, voters int, err error) {
 }
 
 // submit returns the workflows that the cluster has acknowledged. Each of them joins three words.
-func (d *demo) submit(n int) (ids []string, err error) {
+func (d *demo) submit() (id string, err error) {
 	const tasks = `[{"type": "join", "payload": "a"}, {"type": "join", "payload": "b", "dependencies": [0]}, {"type": "join", "payload": "c", "dependencies": [1]}]`
-	for range n {
-		id, err := d.schedctl(d.workers[0], tasks, "submit", "-")
+	return d.schedctl(d.workers[0], tasks, "submit", "-")
+}
+
+// submitDuring submits workflows until change has returned.
+func (d *demo) submitDuring(change func() error) (ids []string, err error) {
+	changed := make(chan error, 1)
+	go func() { changed <- change() }()
+	for {
+		id, err := d.submit()
 		if err != nil {
 			return nil, err
 		}
 		ids = append(ids, id)
+		select {
+		case err := <-changed:
+			return ids, err
+		default:
+		}
 	}
-	return ids, nil
 }
 
 func (d *demo) succeeded(ids []string) error {
@@ -191,40 +202,31 @@ func (d *demo) killLeader() error {
 	if err != nil {
 		return err
 	}
-	type result struct {
-		ids []string
-		err error
-	}
-	submitted := make(chan result)
-	go func() {
-		ids, err := d.submit(20)
-		submitted <- result{ids, err}
-	}()
-	time.Sleep(time.Second)
-	// Deleting the pod would let the leader hand over first.
-	if _, err := command("", "docker", "exec", node, "pkill", "-9", "-f", "address="+leader+".schedd"); err != nil {
-		return err
-	}
-	r := <-submitted
-	if r.err != nil {
-		return r.err
-	}
-	next, _, err := d.leader()
+	var next string
+	ids, err := d.submitDuring(func() error {
+		// Deleting the pod would let the leader hand over first.
+		if _, err := command("", "docker", "exec", node, "pkill", "-9", "-f", "address="+leader+".schedd"); err != nil {
+			return err
+		}
+		return wait("the next leader", time.Minute, func() (ok bool, err error) {
+			next, _, err = d.leader()
+			return next != "" && next != leader, err
+		})
+	})
 	if err != nil {
 		return err
 	}
-	restarts, err := d.kubectl("get", "pod", leader, "-o", "jsonpath={.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.exitCode}")
-	if err != nil {
+	if err := wait(leader+" to restart after SIGKILL", time.Minute, func() (bool, error) {
+		restarts, err := d.kubectl("get", "pod", leader, "-o", "jsonpath={.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.exitCode}")
+		return restarts == "1 137", err
+	}); err != nil {
 		return err
-	}
-	if restarts != "1 137" || next == leader {
-		return fmt.Errorf("%s was not killed: restarts and exit code are %q, and %s leads", leader, restarts, next)
 	}
 	checked("%s was killed with SIGKILL, %s leads", leader, next)
-	if err := d.succeeded(r.ids); err != nil {
+	if err := d.succeeded(ids); err != nil {
 		return err
 	}
-	checked("all %d acknowledged workflows succeeded with the right result", len(r.ids))
+	checked("all %d acknowledged workflows succeeded with the right result", len(ids))
 	return nil
 }
 
@@ -323,23 +325,19 @@ func (d *demo) logging(message, workflow string) (pods []string, err error) {
 
 func (d *demo) restartAll() error {
 	step("Restart every member, one after the other")
-	before, err := d.submit(1)
+	ids, err := d.submitDuring(func() error {
+		if _, err := d.kubectl("rollout", "restart", "statefulset/schedd"); err != nil {
+			return err
+		}
+		_, err := d.kubectl("rollout", "status", "statefulset/schedd", "--timeout=180s")
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	if _, err := d.kubectl("rollout", "restart", "statefulset/schedd"); err != nil {
+	if err := d.succeeded(ids); err != nil {
 		return err
 	}
-	during, err := d.submit(20)
-	if err != nil {
-		return err
-	}
-	if _, err := d.kubectl("rollout", "status", "statefulset/schedd", "--timeout=180s"); err != nil {
-		return err
-	}
-	if err := d.succeeded(append(before, during...)); err != nil {
-		return err
-	}
-	checked("the cluster accepted and finished %d workflows meanwhile", len(during))
+	checked("the cluster accepted and finished %d workflows meanwhile", len(ids))
 	return nil
 }
