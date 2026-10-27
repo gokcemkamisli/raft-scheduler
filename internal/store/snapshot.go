@@ -2,9 +2,7 @@ package store
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"io/fs"
 	"slices"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
@@ -119,8 +117,8 @@ func writeSynced(f File, content []byte) error {
 	return f.Sync()
 }
 
-// checkNew tells an unfinished Create from a lost snapshot: Create writes nothing but an empty
-// batch before the snapshot.
+// checkNew tells an unfinished Create from a lost snapshot: Create writes nothing but one whole,
+// empty batch before the snapshot.
 func checkNew(fsys FS, segments []uint64) error {
 	missing := fmt.Errorf("snapshot is missing: %w", ErrDamaged)
 	switch {
@@ -130,14 +128,15 @@ func checkNew(fsys FS, segments []uint64) error {
 		return missing
 	}
 	content, err := fsys.ReadFile(segmentName(1))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return err
 	}
 	var r Recovered
-	if _, _, err := r.Replay(content); err != nil {
+	size, _, err := r.Replay(content)
+	if err != nil {
 		return err
 	}
-	if r.Batches > 1 || r.HardState != (raft.HardState{}) || len(r.Entries) > 0 {
+	if size < len(content) || r.Batches != 1 || r.HardState != (raft.HardState{}) || len(r.Entries) > 0 {
 		return missing
 	}
 	return ErrNew

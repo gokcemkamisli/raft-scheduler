@@ -9,10 +9,10 @@ Caught by: a member recovers everything it has synced
 Caught by: a member stops only after a disk fault
 
 diff --git a/internal/store/snapshot.go b/internal/store/snapshot.go
-index c133cbe..0a343a3 100644
+index beb71a2..ab221d7 100644
 --- a/internal/store/snapshot.go
 +++ b/internal/store/snapshot.go
-@@ -116,7 +116,10 @@ func writeSynced(f File, content []byte) error {
+@@ -114,7 +114,10 @@ func writeSynced(f File, content []byte) error {
  	if _, err := f.Write(content); err != nil {
  		return err
  	}
@@ -23,4 +23,4 @@ index c133cbe..0a343a3 100644
 +	return nil
  }
  
- // checkNew tells an unfinished Create from a lost snapshot: Create writes nothing but an empty
+ // checkNew tells an unfinished Create from a lost snapshot: Create writes nothing but one whole,

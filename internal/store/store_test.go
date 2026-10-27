@@ -203,6 +203,23 @@ func TestLostSnapshotIsNotANewDirectory(t *testing.T) {
 	}
 }
 
+func TestTornVoteWithoutASnapshotIsNotANewDirectory(t *testing.T) {
+	o := Options{SegmentBytes: 1 << 20, ChunkBytes: 1}
+	dir := mustCreate(t, o)
+	created, err := dir.ReadFile("log-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := mustOpen(t, dir, o)
+	mustAppend(t, s, raft.HardState{CurrentTerm: 1, VotedFor: 1})
+	if err := errors.Join(dir.Remove("snapshot"), os.Truncate(dir.path("log-1"), int64(len(created)+100))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Open(dir, o); !errors.Is(err, ErrDamaged) {
+		t.Errorf("Open = %v, want ErrDamaged", err)
+	}
+}
+
 func TestSnapshotMustFitTheLog(t *testing.T) {
 	for _, snapshot := range []raft.Snapshot{snapshotAt(3, 8, ""), snapshotAt(9, 1, "")} {
 		dir := mustCreate(t, small)

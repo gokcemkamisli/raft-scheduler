@@ -686,7 +686,7 @@ would have had the entry at its end, too.
 **New directory.** Write the first segment with an empty batch under a temporary name and rename
 it, then write `snapshot`.
 A directory without `snapshot` is initialized again only if it holds nothing, or
-one segment with nothing but an empty batch of term 0 or a torn first batch. A
+one segment with nothing but a whole, empty batch of term 0. A
 missing `snapshot` next to anything else means damage: stop.
 
 *Rejected: keeping several snapshots.* With one root there is no question which
