@@ -135,15 +135,17 @@ func (s *slot) execute(ctx context.Context, handler Handler, l *schedulerv1.Clai
 
 // renew returns nil when the handler has returned, or an error when the lease seems lost.
 func (s *slot) renew(running context.Context, token uint64, duration time.Duration) error {
-	for expiry := time.Now().Add(duration); ; {
+	// A leader that does not answer must leave time to ask the others.
+	limit := min(rpc.RequestTime, duration/6)
+	for renewed := time.Now(); ; {
 		select {
 		case <-running.Done():
 			return nil
-		case <-time.After(duration / 3):
+		case <-time.After(time.Until(renewed.Add(duration / 3))):
 		}
 		sent := time.Now()
-		ctx, cancel := context.WithDeadline(running, expiry)
-		_, err := do(ctx, s, rpc.RequestTime, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.RenewLeaseResponse, error) {
+		ctx, cancel := context.WithDeadline(running, renewed.Add(duration))
+		_, err := do(ctx, s, limit, func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (*schedulerv1.RenewLeaseResponse, error) {
 			return m.RenewLease(ctx, &schedulerv1.RenewLeaseRequest{Session: id, Seq: seq, Token: token})
 		})
 		cancel()
@@ -153,7 +155,7 @@ func (s *slot) renew(running context.Context, token uint64, duration time.Durati
 		if err != nil {
 			return err
 		}
-		expiry = sent.Add(duration)
+		renewed = sent
 	}
 }
 
@@ -167,7 +169,8 @@ func (s *slot) close() {
 }
 
 // do continues in a new session when the old one has ended. Unlike a client, a worker may repeat
-// its commands there, because the token of the lease already keeps them from working twice.
+// its commands there: the token keeps them from working twice, and a lease from a claim whose
+// answer was lost expires.
 func do[T any](ctx context.Context, s *slot, limit time.Duration, command func(ctx context.Context, m schedulerv1.SchedulerServiceClient, id, seq uint64) (T, error)) (T, error) {
 	for {
 		if s.session == nil {

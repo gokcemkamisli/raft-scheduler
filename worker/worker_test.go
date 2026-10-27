@@ -25,6 +25,7 @@ const lease = 300 * time.Millisecond
 type cluster struct {
 	schedulerv1.UnimplementedSchedulerServiceServer
 	address     string
+	others      []string   // addresses of more members
 	claimed     codes.Code // answers every claim after the first
 	completed   codes.Code
 	renew       func(*schedulerv1.RenewLeaseRequest) codes.Code
@@ -92,7 +93,7 @@ func work(t *testing.T, c *cluster, h Handler) (stop func() error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
-		result <- Run(ctx, Config{Addresses: []string{c.address}, Handlers: map[string]Handler{"b": nil, "a": h}, Slots: 1})
+		result <- Run(ctx, Config{Addresses: append([]string{c.address}, c.others...), Handlers: map[string]Handler{"b": nil, "a": h}, Slots: 1})
 	}()
 	stop = func() error { cancel(); return receive(t, result) }
 	t.Cleanup(cancel)
@@ -211,6 +212,46 @@ func TestHandlerSurvivesTheEndOfItsSession(t *testing.T) {
 	})
 	if r := receive(t, c.completions); !r.GetSuccess() || r.GetSession() != 2 {
 		t.Errorf("completion %v, want a success in session 2", r)
+	}
+}
+
+func TestLeaseOutlivesALeaderThatFallsSilent(t *testing.T) {
+	c, next := newCluster(t), newCluster(t)
+	c.others = []string{next.address}
+	next.leased.Store(true)
+	c.renew = func(*schedulerv1.RenewLeaseRequest) codes.Code { time.Sleep(2 * lease); return codes.OK }
+	work(t, c, func(ctx context.Context, _ Task) ([]byte, error) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * lease):
+		}
+		return nil, ctx.Err()
+	})
+	if r := receive(t, next.completions); !r.GetSuccess() {
+		t.Errorf("the handler ended with %q", r.GetResult())
+	}
+}
+
+func TestLateRenewalIsFollowedByTheNextAtOnce(t *testing.T) {
+	c := newCluster(t)
+	begun := time.Now()
+	times := make(chan time.Time, 100)
+	c.renew = func(*schedulerv1.RenewLeaseRequest) codes.Code {
+		if time.Since(begun) < lease*3/4 {
+			return codes.Unavailable
+		}
+		times <- time.Now()
+		return codes.OK
+	}
+	work(t, c, func(ctx context.Context, _ Task) ([]byte, error) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * lease):
+		}
+		return nil, ctx.Err()
+	})
+	if first, second := receive(t, times), receive(t, times); second.Sub(first) >= lease/3 {
+		t.Errorf("the next renewal came %v after a late one", second.Sub(first))
 	}
 }
 
