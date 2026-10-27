@@ -25,7 +25,7 @@ func (r *Raft) TransferLeadership() error {
 	}
 	var best MemberID
 	for _, m := range r.log.configuration().Members {
-		if m.ID == r.ID || m.Learner || !r.heardRecently(m.ID) {
+		if m.ID == r.ID || m.Learner || !r.answers(m.ID) {
 			continue
 		}
 		if best == 0 || r.followers[m.ID].matchIndex > r.followers[best].matchIndex {

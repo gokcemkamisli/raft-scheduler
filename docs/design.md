@@ -353,7 +353,7 @@ which is the case above.
   receiving it changes no one's term. `currentTerm` grows only after a majority
   says yes. A refusal carries the refuser's own term, and the asker adopts it if it
   is higher.
-- **Leader stickiness** (thesis §4.2.3). `RequestVote` is ignored under the same
+- **Leader stickiness** (thesis §4.2.3). `RequestVote` of a higher term is ignored under the same
   recent-leader rule, unless it is marked as a leadership transfer. The mark lifts
   this rule only. The log must still be up to date, and there is still one vote per
   term.
@@ -440,6 +440,11 @@ to promote a learner that has not answered within an election timeout or whose
 last condition proves that the learner has installed a snapshot and belongs to the
 cluster. Otherwise the cluster could need the vote of a member that still ignores
 `RequestVote`. These checks protect progress, not safety.
+
+**Changes need voters that answer.** A promotion or removal is refused unless a quorum of the
+new configuration has answered the leader in this term and within an election timeout. Otherwise
+the leader could depend on a dead member. The change would never commit, and nobody could be
+elected any more.
 
 **Votes do not depend on the receiver's own configuration.** A member that does
 not know yet that it was promoted must still answer `RequestVote`. A member

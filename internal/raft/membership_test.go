@@ -103,6 +103,21 @@ func TestOneChangeAtATime(t *testing.T) {
 	}
 }
 
+// Right after an election the leader has not heard from member 3 and does not know that it is dead.
+func TestRemovalWaitsUntilTheRemainingVotersHaveAnswered(t *testing.T) {
+	c := cluster{1: newMember(1, 3, HardState{}), 2: newMember(2, 3, HardState{})}
+	c[1].Tick(longSilence)
+	c.settle(longSilence)
+	for _, id := range []MemberID{1, 2} {
+		if _, _, err := c[1].ProposeChange(Change{Kind: Remove, ID: id}); !errors.Is(err, ErrNotReady) {
+			t.Errorf("removing member %d: error = %v, want ErrNotReady", id, err)
+		}
+	}
+	if _, _, err := c[1].ProposeChange(Change{Kind: Remove, ID: 3}); err != nil {
+		t.Errorf("removing the dead member: %v", err)
+	}
+}
+
 func TestImpossibleChanges(t *testing.T) {
 	r := leaderOfTerm1(t)
 	for _, c := range []Change{
@@ -144,6 +159,7 @@ func TestLearnerIsPromotedOnlyWhenItHasCaughtUp(t *testing.T) {
 	}
 	last := r.log.last().Index
 	heard := r.now
+	r.followers[4].answered = true
 	for _, tc := range []struct {
 		name       string
 		matchIndex uint64
@@ -177,6 +193,7 @@ func TestLearnerNeedsTheEntryThatAddedIt(t *testing.T) {
 
 func TestLeaderLeadsWithoutCountingItselfUntilItsRemovalIsCommitted(t *testing.T) {
 	r := leaderOfTerm1(t)
+	r.followers[3].answered = true
 	before, _ := propose(t, r, "")
 	index, _, err := r.ProposeChange(Change{Kind: Remove, ID: 1})
 	if err != nil {

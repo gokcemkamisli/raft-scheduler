@@ -49,6 +49,14 @@ func TestLeadershipIsTransferredWithoutWaiting(t *testing.T) {
 	}
 }
 
+func TestNewLeaderKnowsNoSuccessorBeforeAnAnswer(t *testing.T) {
+	r := newMember(1, 3, HardState{})
+	elect(t, r)
+	if err := r.TransferLeadership(); !errors.Is(err, ErrNoSuccessor) {
+		t.Errorf("error = %v, want ErrNoSuccessor", err)
+	}
+}
+
 func TestSuccessorIsAVoterThatAnswersAndHasTheLongestLog(t *testing.T) {
 	r := leaderOfTerm1(t)
 	if _, _, err := r.ProposeChange(Change{Kind: AddLearner, ID: 4}); err != nil {
@@ -57,6 +65,7 @@ func TestSuccessorIsAVoterThatAnswersAndHasTheLongestLog(t *testing.T) {
 	drain(r)
 	r.followers[4].matchIndex = 3
 	r.followers[3].matchIndex = 1
+	r.followers[3].answered, r.followers[4].answered = true, true
 	if err := r.TransferLeadership(); err != nil || r.successor.id != 2 {
 		t.Errorf("successor = %d (%v), want 2, which has more than 3", r.successor.id, err)
 	}

@@ -70,7 +70,7 @@ func (r *Raft) after(c Change) (Configuration, error) {
 		return Configuration{}, ErrImpossibleChange // Nobody could ever commit it.
 	}
 	// Otherwise the rest might never commit the change, nor elect a leader again.
-	if c.Kind != AddLearner && !next.HasQuorum(r.heardRecently) {
+	if c.Kind != AddLearner && !next.HasQuorum(r.answers) {
 		return Configuration{}, ErrNotReady
 	}
 	return next, nil
@@ -80,7 +80,7 @@ func (r *Raft) after(c Change) (Configuration, error) {
 // and drop requests for its vote.
 func (r *Raft) caughtUp(id MemberID) bool {
 	matchIndex := r.followers[id].matchIndex
-	return r.heardRecently(id) && matchIndex >= r.log.configurationIndex() && matchIndex+maxPromotionLag >= r.log.last().Index
+	return r.answers(id) && matchIndex >= r.log.configurationIndex() && matchIndex+maxPromotionLag >= r.log.last().Index
 }
 
 // trackFollowers must run right after an entry was appended: a new follower is sent it at

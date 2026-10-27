@@ -15,7 +15,8 @@ const maxHeldBack = 1 << 16
 type follower struct {
 	nextIndex  uint64
 	matchIndex uint64
-	lastHeard  time.Duration
+	lastHeard  time.Duration // counts from the election, or from when it was added
+	answered   bool
 	unanswered int
 	round      uint64    // the highest one it has answered
 	transfer   *transfer // of a snapshot, if one has begun
@@ -44,6 +45,11 @@ func (r *Raft) appendAsLeader(kind EntryKind, data []byte) Entry {
 
 func (r *Raft) heardRecently(id MemberID) bool {
 	return id == r.ID || r.now < r.followers[id].lastHeard+r.Timing.ElectionTimeout
+}
+
+// answers does not trust a member that has been silent since the election.
+func (r *Raft) answers(id MemberID) bool {
+	return r.heardRecently(id) && (id == r.ID || r.followers[id].answered)
 }
 
 func (r *Raft) sendNewEntries() {
@@ -191,7 +197,7 @@ func (r *Raft) appendMissing(entries []Entry) {
 func (r *Raft) answeredBy(id MemberID, round uint64) *follower {
 	f := r.followers[id]
 	if f != nil {
-		f.lastHeard = r.now
+		f.lastHeard, f.answered = r.now, true
 		f.round = max(f.round, round)
 	}
 	return f
