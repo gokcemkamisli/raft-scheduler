@@ -280,7 +280,7 @@ func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
 	return nil
 }
 
-func (s *Server) receive(r *raftv1.SendRequest) error {
+func (s *Server) receive(ctx context.Context, r *raftv1.SendRequest) error {
 	m, err := decodeMessage(r)
 	if err != nil {
 		return err
@@ -288,6 +288,8 @@ func (s *Server) receive(r *raftv1.SendRequest) error {
 	select {
 	case s.inputs <- func() error { return s.step(r.GetCluster(), r.GetFromAddress(), m) }:
 		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-s.stopped:
 		return context.Canceled
 	}

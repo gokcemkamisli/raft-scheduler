@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
+	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 )
 
@@ -257,6 +259,22 @@ func TestMemberWithAHangingDiskSendsCallersAway(t *testing.T) {
 	wantCode(t, "a request to a member that hangs", err, codes.Unavailable)
 	if d := time.Since(begun); d > 5*p.config.Timing.ElectionTimeout {
 		t.Errorf("the caller waited %v", d)
+	}
+}
+
+func TestMessageDoesNotOutliveItsConnection(t *testing.T) {
+	s := &Server{inputs: make(chan func() error), stopped: make(chan struct{})} // The loop hangs.
+	ctx, cancel := context.WithCancel(t.Context())
+	received := make(chan error, 1)
+	go func() { received <- s.receive(ctx, encodeMessage(raft.Message{Body: raft.TimeoutNow{}})) }()
+	cancel()
+	select {
+	case err := <-received:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("receive returned %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the message still waits for the loop")
 	}
 }
 

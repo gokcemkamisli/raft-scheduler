@@ -144,7 +144,7 @@ func (t *transport) stream(ctx context.Context, p *peer) error {
 // receiver is the other end of transport.
 type receiver struct {
 	raftv1.UnimplementedRaftServiceServer
-	receive func(*raftv1.SendRequest) error
+	receive func(context.Context, *raftv1.SendRequest) error
 }
 
 func (r receiver) Send(stream grpc.ClientStreamingServer[raftv1.SendRequest, raftv1.SendResponse]) error {
@@ -156,7 +156,7 @@ func (r receiver) Send(stream grpc.ClientStreamingServer[raftv1.SendRequest, raf
 		if err != nil {
 			return err
 		}
-		if err := r.receive(request); err != nil {
+		if err := r.receive(stream.Context(), request); err != nil {
 			return err
 		}
 	}

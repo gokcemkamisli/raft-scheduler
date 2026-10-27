@@ -66,7 +66,7 @@ func listen(t *testing.T, address string) (at string, received chan *raftv1.Send
 	}
 	received = make(chan *raftv1.SendRequest, 1000)
 	s := grpc.NewServer()
-	raftv1.RegisterRaftServiceServer(s, receiver{receive: func(r *raftv1.SendRequest) error { received <- r; return nil }})
+	raftv1.RegisterRaftServiceServer(s, receiver{receive: func(_ context.Context, r *raftv1.SendRequest) error { received <- r; return nil }})
 	go s.Serve(l) //nolint:errcheck // it ends when the test stops it
 	t.Cleanup(s.Stop)
 	return l.Addr().String(), received, s.Stop
