@@ -174,14 +174,15 @@ func TestSettledCommandsDoNotRunAgain(t *testing.T) {
 	run(t, s, []step{
 		{2, Open(Client), done(2, "")}, {3, Open(Client), done(3, "")},
 		{4, Command(2, 5, []byte("a")), done(2, "a at 4")}, {5, Command(3, 5, []byte("none")), done(3, "")},
+		{6, Open(Worker), done(6, "")},
 	})
-	for _, id := range []uint64{2, 3, 9} {
-		for seq := uint64(4); seq <= 6; seq++ {
+	for _, id := range []uint64{2, 3, 6, 9} {
+		for _, seq := range []uint64{0, 4, 5, 6} {
 			settled, before := s.Settled(id, seq), len(j.commands)
 			copy := &journal{}
 			copied := New(small(), copy)
 			copied.Restore(s.Snapshot())
-			copied.Apply(6, Command(id, seq, []byte("b")))
+			copied.Apply(7, Command(id, seq, []byte("b")))
 			if ran := len(copy.commands) > before; ran == settled {
 				t.Errorf("settled = %t for command %d of session %d, but ran = %t", settled, seq, id, ran)
 			}

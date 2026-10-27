@@ -192,7 +192,7 @@ func (s *Sessions) touch(index, id uint64, changed session) {
 // Settled reports whether a command would be answered without running.
 func (s *Sessions) Settled(id, seq uint64) bool {
 	current, ok := s.open[id]
-	return !ok || seq < current.seq || seq == current.seq && len(current.result) > 0
+	return !ok || seq == 0 || seq < current.seq || seq == current.seq && len(current.result) > 0
 }
 
 func (s *Sessions) ids() []uint64 { return slices.Sorted(maps.Keys(s.open)) }
