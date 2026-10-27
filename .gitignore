@@ -2,3 +2,5 @@
 /notes/
 /.traces/
 .DS_Store
+/bin/
+/data/
