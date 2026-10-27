@@ -191,8 +191,9 @@ scheduler, and the same observed by the oracle).
 
 All state of a member belongs to one goroutine. Each turn it
 
-1. takes every input that is waiting, up to a byte limit, and steps the pure
-   core with each,
+1. takes every input that is waiting and steps the pure core with each. Requests of
+   clients are bounded in bytes (section 10), and those of a leader by the messages it
+   sends without an answer (section 4.9),
 2. executes the accumulated effects in the order below, as one pass,
 3. runs another pass while the core has new effects,
 4. does at most one bounded piece of snapshot saving (section 6.5).
