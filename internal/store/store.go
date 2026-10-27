@@ -121,7 +121,9 @@ func Create(fsys FS, o Options, s raft.Snapshot) error {
 
 func create(fsys FS, o Options, s raft.Snapshot) error {
 	const first = 1
-	f, err := fsys.Create(segmentName(first))
+	// An earlier Create may have left the name without making it durable. Only a rename is sure to
+	// write it again.
+	f, err := fsys.Create(segmentTemp)
 	if err != nil {
 		return err
 	}
@@ -129,6 +131,9 @@ func create(fsys FS, o Options, s raft.Snapshot) error {
 		return err
 	}
 	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := fsys.Rename(segmentTemp, segmentName(first)); err != nil {
 		return err
 	}
 	if err := fsys.SyncDir(); err != nil {

@@ -683,7 +683,8 @@ After the last part:
 The whole old log may go: if it had contained committed entries beyond the snapshot, it
 would have had the entry at its end, too.
 
-**New directory.** Write the first segment with an empty batch, then `snapshot`.
+**New directory.** Write the first segment with an empty batch under a temporary name and rename
+it, then write `snapshot`.
 A directory without `snapshot` is initialized again only if it holds nothing, or
 one segment with nothing but an empty batch of term 0 or a torn first batch. A
 missing `snapshot` next to anything else means damage: stop.

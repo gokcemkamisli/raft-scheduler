@@ -238,6 +238,34 @@ func failThenLosePower(k int, seed uint64) (reached bool, err error) {
 	return true, nil
 }
 
+func TestRepeatedCreateSurvivesAPowerLoss(t *testing.T) {
+	failed := errors.New("failed")
+	for seed := range uint64(20) {
+		for k, more := 0, true; more; k++ {
+			d := newTestDisk()
+			d.rand = random(seed, forFailedSyncs, uint64(k), 0)
+			count := 0
+			d.before = func(diskOp, string) error {
+				if count++; count == k+1 {
+					return failed
+				}
+				return nil
+			}
+			more = errors.Is(store.Create(d, tiny, genesis()), failed)
+			d.before = noCrash
+			if _, err := store.Load(d); errors.Is(err, store.ErrNew) {
+				if err := store.Create(d, tiny, genesis()); err != nil {
+					t.Fatal(err)
+				}
+				d.losePower(random(seed, forPowerLoss, uint64(k), 0))
+				if _, err := store.Load(d); err != nil {
+					t.Fatalf("seed %d, operation %d fails: after the second Create and a power loss: %v", seed, k, err)
+				}
+			}
+		}
+	}
+}
+
 func TestStoreSurvivesACrashAtEveryOperation(t *testing.T) {
 	for _, powerLoss := range []bool{false, true} {
 		for seed := range uint64(6) {

@@ -81,6 +81,10 @@ func (d *disk) Create(name string) (store.File, error) {
 	if err := d.before(opCreate, name); err != nil {
 		return nil, err
 	}
+	if f, ok := d.files[name]; ok { // Like os.Create, this leaves the directory as it is.
+		f.content, f.durable, f.reported, f.syncFailed = nil, 0, 0, false
+		return f, nil
+	}
 	f := &file{disk: d, name: name}
 	d.change(f, func(dir map[string]*file) { dir[name] = f })
 	return f, nil
