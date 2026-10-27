@@ -297,3 +297,17 @@ func TestClientMayTryAgainAsSoonAsItHasAnAnswer(t *testing.T) {
 		t.Errorf("answers = %v, want one to each", answers)
 	}
 }
+
+// A small command takes a whole page of the disk.
+func TestSmallCommandsLeadToASnapshotBeforeTheyFillTheDisk(t *testing.T) {
+	r, _ := newReplica(t)
+	lead(t, r)
+	r.CompactBytes = 10 * 4096
+	for range 12 {
+		r.Propose([]byte("x"), func([]byte, error) {})
+		endTurn(t, r, 0)
+	}
+	if got := r.store.Unsaved(); got >= r.CompactBytes {
+		t.Errorf("the log has grown by %d bytes without a snapshot", got)
+	}
+}

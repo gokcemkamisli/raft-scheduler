@@ -28,7 +28,7 @@ type StateMachine interface {
 }
 
 type Options struct {
-	// CompactBytes of applied entries lead to a new snapshot.
+	// CompactBytes of new log on the disk lead to a new snapshot.
 	CompactBytes int
 	// KeepBytes of entries stay in the log before the end of a snapshot, for followers that are a
 	// little behind.
@@ -46,9 +46,8 @@ type Replica struct {
 	waiting   []proposal // in log order, all of the same term
 	reads     []openRead // oldest first, all of the same term
 
-	appliedBytes int           // since the last snapshot was begun
-	saving       raft.Snapshot // the one that the store is saving
-	savingBase   uint64
+	saving     raft.Snapshot // the one that the store is saving
+	savingBase uint64
 }
 
 type proposal struct {
@@ -61,9 +60,6 @@ type openRead struct {
 	term uint64
 	done func(error)
 }
-
-// entryOverhead makes entries without data count too.
-const entryOverhead = 32
 
 // New needs a member and a state machine created from what s has recovered.
 func New(o Options, r *raft.Raft, s *store.Store, t Transport, m StateMachine) *Replica {
@@ -136,11 +132,10 @@ func (r *Replica) compact() error {
 		if !r.store.Saving() {
 			r.raft.Compact(r.saving, r.savingBase)
 		}
-	case r.appliedBytes >= r.CompactBytes:
-		r.appliedBytes = 0
+	case r.store.Unsaved() >= r.CompactBytes:
 		r.saving, r.savingBase = r.raft.NextSnapshot(r.KeepBytes)
 		r.saving.State = r.machine.Snapshot()
-		return r.store.BeginSave(r.saving, r.savingBase)
+		return r.store.BeginSave(r.saving)
 	}
 	return nil
 }
@@ -169,7 +164,6 @@ func (r *Replica) handle(out raft.Output) error {
 	}
 	if out.Snapshot != nil {
 		r.machine.Restore(out.Snapshot.State)
-		r.appliedBytes = 0
 	}
 	for _, e := range out.Committed {
 		r.apply(e)
@@ -186,7 +180,6 @@ func (r *Replica) handle(out raft.Output) error {
 }
 
 func (r *Replica) apply(e raft.Entry) {
-	r.appliedBytes += len(e.Data) + entryOverhead
 	var result []byte
 	if e.Kind == raft.EntryCommand {
 		result = r.machine.Apply(e.Index, e.Data)

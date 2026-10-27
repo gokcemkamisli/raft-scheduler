@@ -52,9 +52,9 @@ func mustAppend(t *testing.T, s *Store, hs raft.HardState, entries ...raft.Entry
 	}
 }
 
-func mustSave(t *testing.T, s *Store, snapshot raft.Snapshot, firstKept uint64) {
+func mustSave(t *testing.T, s *Store, snapshot raft.Snapshot) {
 	t.Helper()
-	if err := s.BeginSave(snapshot, firstKept); err != nil {
+	if err := s.BeginSave(snapshot); err != nil {
 		t.Fatal(err)
 	}
 	for s.Saving() {
@@ -101,11 +101,11 @@ func TestSaveRemovesOnlyWhatIsNotNeeded(t *testing.T) {
 	mustAppend(t, s, hs, entry(4, 1, "c"))                                       // batch 3
 	mustAppend(t, s, hs, entry(5, 1, "d"))                                       // batch 4
 	s, _ = mustOpen(t, dir, small)                                               // It must learn again what each segment holds.
-	mustSave(t, s, snapshotAt(5, 1, "state at 5"), 4)
+	mustSave(t, s, snapshotAt(3, 1, "state at 3"))
 	mustAppend(t, s, raft.HardState{CurrentTerm: 7}) // batch 5
 
 	want := Recovered{
-		Snapshot:  snapshotAt(5, 1, "state at 5"),
+		Snapshot:  snapshotAt(3, 1, "state at 3"),
 		Entries:   []raft.Entry{entry(4, 1, "c"), entry(5, 1, "d")},
 		HardState: raft.HardState{CurrentTerm: 7},
 		Batches:   5,
@@ -134,7 +134,7 @@ func TestSaveKeepsTheVote(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ = mustOpen(t, dir, small)
-	mustSave(t, s, snapshotAt(1, 0, "x"), 2)
+	mustSave(t, s, snapshotAt(1, 0, "x"))
 	if _, got := mustOpen(t, dir, small); got.HardState != vote {
 		t.Errorf("hard state = %+v, want %+v", got.HardState, vote)
 	}
@@ -225,7 +225,7 @@ func TestSnapshotMustFitTheLog(t *testing.T) {
 		dir := mustCreate(t, small)
 		s, _ := mustOpen(t, dir, small)
 		mustAppend(t, s, raft.HardState{CurrentTerm: 1}, entry(2, 1, "a"), entry(3, 1, "b"), entry(4, 1, "c"))
-		mustSave(t, s, snapshot, 2)
+		mustSave(t, s, snapshot)
 		if _, _, err := Open(dir, small); !errors.Is(err, ErrDamaged) {
 			t.Errorf("Open with a snapshot at %d of term %d = %v, want ErrDamaged", snapshot.LastIncludedIndex, snapshot.LastIncludedTerm, err)
 		}
@@ -278,7 +278,7 @@ func TestAbandonedSnapshotIsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := s.BeginSave(snapshotAt(1, 0, "abandoned"), 2); err != nil {
+		if err := s.BeginSave(snapshotAt(1, 0, "abandoned")); err != nil {
 			t.Fatal(err)
 		}
 	}

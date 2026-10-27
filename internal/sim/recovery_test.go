@@ -64,21 +64,21 @@ func script(d *disk, h *history) error {
 		h.done()
 		return nil
 	}
-	save := func(index, firstKept uint64) error {
+	save := func(index uint64) error {
 		snapshot := genesis()
 		snapshot.LastIncludedIndex, snapshot.LastIncludedTerm = index, h.possible[0].log[index-2].Term
 		h.states[index] = fmt.Sprint("state at ", index)
 		snapshot.State = []byte(h.states[index])
-		return s.BeginSave(snapshot, firstKept)
+		return s.BeginSave(snapshot)
 	}
 	for _, step := range []func() error{
 		func() error { return write(1, 2, 3) },
 		func() error { return write(2, 3, 4) }, // replaces 3 and 4
 		func() error { return write(3, 7, 0) }, // only a vote
 		func() error { return write(3, 7, 2) },
-		func() error { return save(3, 2) },
+		func() error { return save(3) },
 		s.ContinueSave,
-		func() error { return save(5, 4) },
+		func() error { return save(5) },
 		s.ContinueSave,
 		func() error { return write(4, 8, 2) }, // replaces 8 during the save
 		s.ContinueSave,
@@ -97,7 +97,7 @@ func script(d *disk, h *history) error {
 	}
 	h.states[20] = "state at 20"
 	installed := raft.Snapshot{LastIncludedIndex: 20, LastIncludedTerm: 6, Configuration: genesis().Configuration, State: []byte(h.states[20])}
-	if err := save(9, 9); err != nil { // The installation abandons this save.
+	if err := save(9); err != nil { // The installation abandons this save.
 		return err
 	}
 	hs := raft.HardState{CurrentTerm: 6}

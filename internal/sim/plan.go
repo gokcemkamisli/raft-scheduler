@@ -191,7 +191,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 		Members:        3 + 2*r.IntN(2),
 		MaxAppendBytes: []int{0, 100, 1 << 20}[r.IntN(3)],
 		SegmentBytes:   []int{1, 40_000, 1 << 20}[r.IntN(3)],
-		CompactBytes:   []int{300, 3000, 1 << 30}[r.IntN(3)],
+		CompactBytes:   []int{10_000, 100_000, 1 << 30}[r.IntN(3)],
 		ChunkBytes:     []int{1000, 1 << 20}[r.IntN(2)],
 		KeepBytes:      []int{0, 500, 8000}[r.IntN(3)],
 		TotalBytes:     []int{3000, 1 << 20}[r.IntN(2)],

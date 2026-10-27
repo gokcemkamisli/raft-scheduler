@@ -36,6 +36,7 @@ type Store struct {
 	segments []segment // oldest first; the last one is written to
 	file     File      // the last segment
 	size     int       // its size
+	unsaved  int       // see Unsaved
 	next     uint64    // number of the next batch
 	saving   *saving
 }
@@ -153,6 +154,7 @@ type files struct {
 	snapshot []byte
 	segments []segment
 	last     []byte // the complete batches of the last segment
+	logBytes int    // of all segments
 }
 
 func load(fsys FS) (f files, r Recovered, err error) {
@@ -199,6 +201,7 @@ func load(fsys FS) (f files, r Recovered, err error) {
 		}
 		r.Torn = size < len(content)
 		f.segments, f.last = append(f.segments, segment{n, low}), content[:size]
+		f.logBytes += size
 	}
 	if r.Batches < logStart {
 		return files{}, Recovered{}, fmt.Errorf("segment %d is missing: %w", logStart, ErrDamaged)
@@ -222,7 +225,7 @@ func Open(fsys FS, o Options) (*Store, Recovered, error) {
 		r.Batches++
 		f.last = encodeBatch(r.Batches, encodePayload(r.HardState, nil))
 	}
-	s := &Store{Options: o, fs: fsys, segments: f.segments, size: len(f.last), next: r.Batches + 1}
+	s := &Store{Options: o, fs: fsys, segments: f.segments, size: len(f.last), unsaved: f.logBytes, next: r.Batches + 1}
 	if err := s.rewrite(f); err != nil {
 		return nil, Recovered{}, fmt.Errorf("rewriting what was recovered: %w", err)
 	}
@@ -298,6 +301,7 @@ func (s *Store) append(hs raft.HardState, entries []raft.Entry, newSegment bool)
 		current.low = min(current.low, entries[0].Index)
 	}
 	s.size += len(batch)
+	s.unsaved += len(batch)
 	s.next++
 	if newSegment {
 		return s.fs.SyncDir()
@@ -312,8 +316,12 @@ type saving struct {
 	logStart uint64
 }
 
-// BeginSave keeps the log from firstKept on, and abandons a save in progress.
-func (s *Store) BeginSave(snapshot raft.Snapshot, firstKept uint64) error {
+// Unsaved returns how much the log has grown since the last snapshot was begun. Small batches are
+// padded, so that is far more than their entries have.
+func (s *Store) Unsaved() int { return s.unsaved }
+
+// BeginSave abandons a save in progress.
+func (s *Store) BeginSave(snapshot raft.Snapshot) error {
 	if err := s.abandonSave(); err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
 	}
@@ -321,7 +329,8 @@ func (s *Store) BeginSave(snapshot raft.Snapshot, firstKept uint64) error {
 	if err != nil {
 		return fmt.Errorf("saving snapshot: %w", err)
 	}
-	s.saving = &saving{w, snapshot.State, snapshot, s.segments[s.oldestNeeded(firstKept)].number}
+	s.saving = &saving{w, snapshot.State, snapshot, s.segments[s.oldestNeeded(snapshot.LastIncludedIndex+1)].number}
+	s.unsaved = 0
 	return nil
 }
 
@@ -398,6 +407,7 @@ func (s *Store) install(hs raft.HardState, snapshot raft.Snapshot) error {
 	if err := writeSnapshot(s.fs, incomingTemp, s.ChunkBytes, logStart, snapshot); err != nil {
 		return err
 	}
+	s.unsaved = 0
 	return s.removeBefore(logStart)
 }
 

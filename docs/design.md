@@ -500,12 +500,12 @@ proposals, waits until the successor's `matchIndex` has reached its last index, 
 higher term appears within one election timeout, the leader resumes. A late or repeated
 `TimeoutNow` from the same term costs at most one election.
 
-A follower is caught up from the in-memory log when the entries are there and by
-snapshot otherwise. Compaction keeps up to 16 MiB of entries with indices
-below the snapshot's last index, so that a short outage does not cause a snapshot
-transfer. The bound counts bytes, not entries: a submission of 1 MiB is in the log even if it
-was refused for lack of space. The number of unanswered
-messages per follower is bounded.
+A follower is caught up from the in-memory log when the entries are there and by snapshot
+otherwise. Compaction keeps up to 16 MiB of entries with indices below the snapshot's last
+index, so that a short outage does not cause a snapshot transfer. They stay in memory
+only: on the disk they would take many times that. The bound counts bytes, not entries: a
+submission of 1 MiB is in the log even if it was refused for lack of space. The number of
+unanswered messages per follower is bounded.
 
 ## 5. From proposal to answer
 
@@ -551,8 +551,8 @@ split into 512-byte sectors and padded to a multiple of 4096 bytes.
 The checksum covers the rest of the sector. Batch numbers start at 1 and increase
 by one across segments, so a sector is never all zeros. Padding sectors have the
 same header and checksum and carry zeros as data; `sectors` includes them. Padding
-means a page with synced data is never written again. It wastes space when batches are small; how
-much has not been measured. The data of a batch starts with its length.
+means a page with synced data is never written again. A small command
+takes 4096 bytes on the disk because of it. The data of a batch starts with its length.
 
 A log batch contains `currentTerm`, `votedFor` and zero or more entries. Every
 batch repeats the term and vote, so the last batch alone gives the hard state. An
@@ -637,15 +637,17 @@ message, never from local knowledge. A member that kept its old
 configuration would later count votes in a cluster that no longer exists.
 
 `logStart` is the number of the first batch in the oldest segment that recovery
-needs: the one that holds the first entry still in the log, or the current one if the
-log is empty. It is fixed when a save begins. The current segment is never deleted,
+needs: the one that holds the first entry after the snapshot, or the current one if there
+is none. It is fixed when a save begins. The current segment is never deleted,
 even if it holds no entries, because it may hold the newest vote. Older segments are
 garbage, even if a crash brings some of them back. `currentTerm` and `votedFor` are not in
 the snapshot: they are in every batch, and every segment starts with one. If a crash took
 the first batch of a new segment, recovery writes an empty batch in its place.
 Recovery replays all batches from `logStart` in order, including replaced entries.
 
-**Saving.** The state is encoded in memory at one applied index. Each turn then
+**Saving.** A save begins when the log on the disk has grown by 64 MiB since the last one. The
+size on the disk counts, because small commands take far more room there than in memory. The
+state is encoded in memory at one applied index. Each turn then
 writes one chunk to `snapshot.tmp` and syncs it, so the loop keeps running. After
 the trailer: rename over `snapshot`, sync the directory, and only then delete old
 segments. An installation abandons a save in progress.
