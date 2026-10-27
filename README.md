@@ -125,18 +125,18 @@ answered. Times count from the moment at which a submission was due, so waiting 
 
 | Workflows per second | Accepted, median | Accepted, p99 | Task starts, median | Task starts, p99 |
 |---:|---:|---:|---:|---:|
-| 100 | 37 ms | 56 ms | 68 ms | 101 ms |
-| 1,000 | 37 ms | 53 ms | 70 ms | 92 ms |
-| 4,000 | 36 ms | 48 ms | 69 ms | 83 ms |
-| 8,000 | 36 ms | 51 ms | 69 ms | 89 ms |
+| 100 | 39 ms | 57 ms | 73 ms | 98 ms |
+| 1,000 | 38 ms | 60 ms | 73 ms | 108 ms |
+| 4,000 | 35 ms | 47 ms | 67 ms | 82 ms |
+| 8,000 | 35 ms | 48 ms | 66 ms | 82 ms |
 
 The time hardly depends on the load, because it is spent waiting for the disk. One write takes all
 commands that have arrived, so more load makes the writes larger, not more frequent. A write that
 really reaches this SSD takes 3.9 ms, and 9.8 ms while the other two members write to it too. I have
 not measured members on separate machines, or a rate at which it breaks down.
 
-**Failover.** After `kill -9` of the leader, the next one accepted a workflow within 1.05 s to 1.94 s,
-1.37 s in the median of 20 kills. The election timeout is 1 s and can be set lower.
+**Failover.** After `kill -9` of the leader, the next one accepted a workflow within 1.53 s in the
+median of 20 kills, and within 2.00 s in the slowest. The election timeout is 1 s and can be set lower.
 
 ## How it is tested
 
@@ -150,10 +150,12 @@ not measured members on separate machines, or a rate at which it breaks down.
 - **Linearizability.** Porcupine checks what the simulated clients saw.
 
 These tests do not see everything. The simulator found that a refusal from an old term could look
-like a conflict in the log (`24967e8`). But reviews found bugs that it was blind to: followers that
-never caught up under load, because it tolerated members that lagged a little (`04d4b72`), and
-leases that ended early after a slow disk write, because time stood still during a simulated turn
-(`aada742`).
+like a conflict in the log (`24967e8`). But reviews found bugs that it was blind to:
+
+- Followers never caught up under load. It tolerated members that lagged a little (`04d4b72`).
+- Leases ended early after a slow disk write. Time stands still during a simulated turn (`aada742`).
+- Removing a live member while another one was dead could lock the cluster for good. The simulated
+  operator always removes the dead one first (`6fc6d4c`).
 
 ## Limits
 
