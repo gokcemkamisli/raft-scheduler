@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -148,6 +149,9 @@ func (s *Session) Close(ctx context.Context) error { return public(s.session.Clo
 func (s *Session) Submit(ctx context.Context, tasks []Task) (id uint64, err error) {
 	request := &schedulerv1.SubmitWorkflowRequest{}
 	for i, t := range tasks {
+		if !utf8.ValidString(t.Type) {
+			return 0, fmt.Errorf("%w: the type %q of task %d is not UTF-8", ErrInvalid, t.Type, i)
+		}
 		spec := &schedulerv1.TaskSpec{Type: t.Type, Payload: t.Payload, MaxAttempts: uint32(t.MaxAttempts), MaxResultBytes: uint32(t.MaxResultBytes)}
 		if int(spec.GetMaxAttempts()) != t.MaxAttempts || int(spec.GetMaxResultBytes()) != t.MaxResultBytes {
 			return 0, fmt.Errorf("%w: task %d has a limit that is out of range", ErrInvalid, i)

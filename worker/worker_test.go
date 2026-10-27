@@ -301,6 +301,13 @@ func TestClaimIsRepeatedUnderItsNumber(t *testing.T) {
 	}
 }
 
+func TestTypeThatCannotBeSentIsRefused(t *testing.T) {
+	err := Run(t.Context(), Config{Addresses: []string{"localhost:1"}, Slots: 1, Handlers: map[string]Handler{"caf\xe9": nil}})
+	if err == nil {
+		t.Error("Run returned no error")
+	}
+}
+
 func TestRefusedWorkerReturnsAnError(t *testing.T) {
 	c := newCluster(t)
 	c.claimed = codes.InvalidArgument

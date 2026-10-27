@@ -133,6 +133,7 @@ func TestImpossibleWorkflowIsNotSent(t *testing.T) {
 	}
 	for name, tasks := range map[string][]Task{
 		"too large":              {{Type: "a", Payload: make([]byte, 5<<20)}},
+		"type that is not UTF-8": {{Type: "caf\xe9"}},
 		"negative attempts":      {{Type: "a", MaxAttempts: -1}},
 		"dependency on itself":   {{Type: "a", Dependencies: []int{0}}},
 		"a dependency below all": {{Type: "a"}, {Type: "a", Dependencies: []int{-1}}},

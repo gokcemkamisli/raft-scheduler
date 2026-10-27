@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
@@ -41,6 +42,11 @@ type Config struct {
 func Run(ctx context.Context, c Config) error {
 	if len(c.Handlers) == 0 || c.Slots < 1 {
 		return errors.New("a worker needs handlers and slots")
+	}
+	for name := range c.Handlers {
+		if !utf8.ValidString(name) {
+			return fmt.Errorf("the task type %q is not UTF-8", name)
+		}
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
