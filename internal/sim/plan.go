@@ -160,9 +160,9 @@ var profiles = map[string]func(*rand.Rand, *Plan){
 // them, so the second can overwrite them. Messages with one entry keep the no-op of a term
 // behind the old entries.
 func buildFigure8(r *rand.Rand, p *Plan) {
-	p.Members, p.MaxAppendBytes, p.FaultsEnd, p.End = 5, 0, 40*time.Second, 55*time.Second
+	p.Members, p.MaxAppendBytes, p.FaultsEnd, p.End = 5, 0, 60*time.Second, 75*time.Second
 	p.MaxDelay = between(r, 2*time.Millisecond, 15*time.Millisecond)
-	for range 8 {
+	for range 12 {
 		for _, peers := range []int{4, 5} {
 			p.Faults = append(p.Faults, Fault{
 				Kind: Cut, When: LeaderElected, For: between(r, 1500*time.Millisecond, 3*time.Second),
