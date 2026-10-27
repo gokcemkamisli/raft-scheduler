@@ -500,9 +500,10 @@ higher term appears within one election timeout, the leader resumes. A late or r
 `TimeoutNow` from the same term costs at most one election.
 
 A follower is caught up from the in-memory log when the entries are there and by
-snapshot otherwise. Compaction keeps a bounded number of entries with indices
+snapshot otherwise. Compaction keeps up to 16 MiB of entries with indices
 below the snapshot's last index, so that a short outage does not cause a snapshot
-transfer. The number of unanswered
+transfer. The bound counts bytes, not entries: a submission of 1 MiB is in the log even if it
+was refused for lack of space. The number of unanswered
 messages per follower is bounded.
 
 ## 5. From proposal to answer
@@ -668,7 +669,7 @@ even if it has a newer one by now.
 A leader does not forget entries that an answering follower lacks and will not get with
 the snapshot on its way. Otherwise the follower needs the next snapshot as soon as it has
 installed this one, and under load that never ends. The entries stay in memory only, and at
-most 65,536 of them, so a follower that is slower than the load cannot fill the leader.
+most 128 MiB of them, so a follower that is slower than the load cannot fill the leader.
 
 One part at a time is on its way, and only an answer to that part leads to the next one.
 If every answer did, each duplicate would live on until the end of the transfer, and

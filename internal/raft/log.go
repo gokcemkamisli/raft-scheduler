@@ -18,6 +18,9 @@ type raftLog struct {
 	unsaved uint64
 }
 
+// entryOverhead makes entries without data count, too.
+const entryOverhead = 64
+
 type configurationAt struct {
 	index uint64
 	Configuration
@@ -108,6 +111,19 @@ func (l *raftLog) configurationAt(index uint64) Configuration {
 		i--
 	}
 	return l.configurations[i].Configuration
+}
+
+// baseFor returns where a log that ends at last and holds at most maxBytes starts.
+func (l *raftLog) baseFor(last uint64, maxBytes int) uint64 {
+	base := last
+	for base > l.base() {
+		maxBytes -= entryOverhead + len(l.entries[base-l.base()].Data)
+		if maxBytes < 0 {
+			break
+		}
+		base--
+	}
+	return base
 }
 
 func (l *raftLog) compact(base uint64) {

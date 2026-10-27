@@ -34,7 +34,7 @@ const (
 	chunkBytes     = 1 << 20
 	segmentBytes   = 16 << 20
 	compactBytes   = 64 << 20
-	keepEntries    = 10_000
+	keepBytes      = 16 << 20
 )
 
 // ErrBelongsToCluster means that a member cannot begin a cluster of its own.
@@ -156,7 +156,7 @@ func (s *Server) start() error {
 	sessions.Restore(recovered.Snapshot.State)
 	ctx, stop := context.WithCancel(context.Background())
 	m := &member{scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address), stop: stop}
-	m.replica = replica.New(replica.Options{CompactBytes: compactBytes, KeepEntries: keepEntries}, core, log, m.transport, sessions)
+	m.replica = replica.New(replica.Options{CompactBytes: compactBytes, KeepBytes: keepBytes}, core, log, m.transport, sessions)
 	m.Service = service.New(m.replica, sessions, scheduler, s.PollTime)
 	s.member = m
 	s.Log.Info("member started", "member", s.identity.Member, "cluster", s.identity.Cluster,

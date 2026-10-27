@@ -9,8 +9,8 @@ import (
 // maxUnanswered bounds the AppendEntries on their way to a follower until the next heartbeat.
 const maxUnanswered = 16
 
-// maxHeldBack bounds the entries that a leader keeps for slow followers.
-const maxHeldBack = 1 << 16
+// maxHeldBack bounds the bytes that a leader keeps for slow followers.
+const maxHeldBack = 128 << 20
 
 type follower struct {
 	nextIndex  uint64
@@ -85,7 +85,7 @@ func (r *Raft) passedByFollowers() uint64 {
 		}
 		passed = min(passed, has)
 	}
-	return max(passed, r.lastApplied-min(r.lastApplied, maxHeldBack))
+	return max(passed, r.log.baseFor(r.lastApplied, maxHeldBack))
 }
 
 // sendHeartbeats also finds lost messages: the consistency check fails and nextIndex goes

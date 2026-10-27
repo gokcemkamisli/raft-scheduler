@@ -20,7 +20,7 @@ type Plan struct {
 	SegmentBytes   int           `json:"segmentBytes"`
 	CompactBytes   int           `json:"compactBytes"`
 	ChunkBytes     int           `json:"chunkBytes"`
-	KeepEntries    uint64        `json:"keepEntries"`
+	KeepBytes      int           `json:"keepBytes"`
 	TotalBytes     int           `json:"totalBytes"` // that all workflows may take
 	MaxDelay       time.Duration `json:"maxDelay"`
 	// Steady gives every message the same delay, so they keep their order and arrive together.
@@ -193,7 +193,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 		SegmentBytes:   []int{1, 40_000, 1 << 20}[r.IntN(3)],
 		CompactBytes:   []int{300, 3000, 1 << 30}[r.IntN(3)],
 		ChunkBytes:     []int{1000, 1 << 20}[r.IntN(2)],
-		KeepEntries:    []uint64{0, 3, 50}[r.IntN(3)],
+		KeepBytes:      []int{0, 500, 8000}[r.IntN(3)],
 		TotalBytes:     []int{3000, 1 << 20}[r.IntN(2)],
 		MaxDelay:       between(r, 2*time.Millisecond, 80*time.Millisecond),
 		Steady:         r.IntN(3) == 0,

@@ -2,6 +2,7 @@ package raft
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -140,7 +141,7 @@ func TestSnapshotHasTheConfigurationAtItsEnd(t *testing.T) {
 		Entry{Index: 5, Term: 1, Kind: EntryConfiguration, Data: configuration("not committed").Encode()})
 	r.Step(0, Message{From: 2, To: 1, Term: 1, Body: AppendEntries{PrevLogIndex: 5, PrevLogTerm: 1, LeaderCommit: 4}})
 	drain(r)
-	s, base := r.NextSnapshot(1)
+	s, base := r.NextSnapshot(entryOverhead * 3 / 2) // room for one entry
 	if diff := cmp.Diff(configuration("at 2"), s.Configuration); s.LastIncludedIndex != 4 || base != 3 || diff != "" {
 		t.Errorf("snapshot at %d, base %d, want 4 and 3; configuration (-want +got):\n%s", s.LastIncludedIndex, base, diff)
 	}
@@ -298,14 +299,15 @@ func TestLeaderKeepsWhatAnsweringFollowersNeed(t *testing.T) {
 func TestSlowFollowerCannotHoldBackTheLogForever(t *testing.T) {
 	r := newMember(1, 3, HardState{})
 	elect(t, r)
-	for range maxHeldBack + 100 {
-		propose(t, r, "")
+	command := strings.Repeat("x", 1<<20-entryOverhead)
+	for range 200 {
+		propose(t, r, command)
 	}
 	drain(r)
 	last := r.log.last().Index
 	r.commitIndex, r.lastApplied = last, last
 	r.Compact(snapshot(last, 1, ""), last)
-	if got := last - r.log.base(); got != maxHeldBack {
-		t.Errorf("the leader keeps %d entries, want %d", got, maxHeldBack)
+	if got := last - r.log.base(); got != maxHeldBack>>20 {
+		t.Errorf("the leader keeps %d MiB, want %d", got, maxHeldBack>>20)
 	}
 }

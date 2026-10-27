@@ -99,11 +99,11 @@ func (r *Raft) Entry(index uint64) (Entry, bool) { return r.log.at(index) }
 func (r *Raft) Configuration() Configuration { return r.log.configuration() }
 
 // NextSnapshot returns a snapshot without its state, and where the log may start once it is
-// durable.
-func (r *Raft) NextSnapshot(keep uint64) (s Snapshot, base uint64) {
+// durable. The log keeps at most keepBytes of what the snapshot has.
+func (r *Raft) NextSnapshot(keepBytes int) (s Snapshot, base uint64) {
 	last, _ := r.log.at(r.lastApplied)
 	s = Snapshot{LastIncludedIndex: last.Index, LastIncludedTerm: last.Term, Configuration: r.log.configurationAt(last.Index)}
-	return s, max(r.log.base(), last.Index-min(last.Index, keep))
+	return s, r.log.baseFor(last.Index, keepBytes)
 }
 
 // Compact must be called only when s is durable. A leader keeps what its followers still need.

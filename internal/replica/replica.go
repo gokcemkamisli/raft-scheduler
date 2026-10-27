@@ -30,9 +30,9 @@ type StateMachine interface {
 type Options struct {
 	// CompactBytes of applied entries lead to a new snapshot.
 	CompactBytes int
-	// KeepEntries stay in the log before the end of a snapshot, for followers that are a
+	// KeepBytes of entries stay in the log before the end of a snapshot, for followers that are a
 	// little behind.
-	KeepEntries uint64
+	KeepBytes int
 }
 
 // Replica must be used from one goroutine: Receive, Propose or Read for each waiting input,
@@ -138,7 +138,7 @@ func (r *Replica) compact() error {
 		}
 	case r.appliedBytes >= r.CompactBytes:
 		r.appliedBytes = 0
-		r.saving, r.savingBase = r.raft.NextSnapshot(r.KeepEntries)
+		r.saving, r.savingBase = r.raft.NextSnapshot(r.KeepBytes)
 		r.saving.State = r.machine.Snapshot()
 		return r.store.BeginSave(r.saving, r.savingBase)
 	}

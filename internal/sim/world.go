@@ -167,7 +167,7 @@ func (w *world) start(n *node) {
 			Rand: random(w.plan.Seed, forElections, uint64(n.id), n.life),
 		}, raft.State{HardState: recovered.HardState, Snapshot: recovered.Snapshot, Entries: recovered.Entries}, w.clock(n))
 		machine{w, n}.Restore(recovered.Snapshot.State)
-		n.replica = replica.New(replica.Options{CompactBytes: w.plan.CompactBytes, KeepEntries: w.plan.KeepEntries}, n.raft, log, transport{w, n}, machine{w, n})
+		n.replica = replica.New(replica.Options{CompactBytes: w.plan.CompactBytes, KeepBytes: w.plan.KeepBytes}, n.raft, log, transport{w, n}, machine{w, n})
 		n.service = service.New(n.replica, n.sessions, n.scheduler, pollTime)
 		n.up = true
 		n.last, n.committed = n.raft.Status(), n.raft.Status().CommitIndex
