@@ -240,6 +240,13 @@ func (o operator) replace(ctx context.Context, old uint64, address string) error
 	if next == old {
 		return fmt.Errorf("%s still has the data of member %d; delete its volume first", address, old)
 	}
+	l, err := o.leader(ctx)
+	if err != nil {
+		return err
+	}
+	if m := find(l.GetMembers(), next); m != nil && !m.GetLearner() {
+		return fmt.Errorf("%s is a voter already, so the cluster would only lose a member", address)
+	}
 	if err := o.remove(ctx, old); err != nil {
 		return err
 	}

@@ -382,6 +382,7 @@ func TestSchedctl(t *testing.T) {
 		{"member", "remove", old}, // It is gone.
 		{"member", "promote", "12345"},
 		{"member", "replace", "12345", newMember(t).address},
+		{"member", "replace", fmt.Sprint(leader.status().GetId()), replacement.address},             // It is a voter already.
 		{"-timeout", "2s", "member", "replace", fmt.Sprint(leader.status().GetId()), "127.0.0.1:1"}, // Nobody listens.
 	} {
 		if out, err := c.trySchedctl(wrong...); err == nil {
