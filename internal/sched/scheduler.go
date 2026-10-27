@@ -341,12 +341,11 @@ func (s *Scheduler) complete(index uint64, c Command) Result {
 	t := s.task(ref)
 	switch {
 	case !c.Success:
-		s.endAttempt(ref, c.Result)
+		s.endAttempt(ref, c.Result, true)
 	case len(c.Result) > t.MaxResultBytes:
 		// Another attempt would most likely return as much, and a refusal would leave the task
 		// running.
-		t.Attempts = t.MaxAttempts
-		s.endAttempt(ref, []byte("the result is larger than the task allows"))
+		s.endAttempt(ref, []byte("the result is larger than the task allows"), false)
 	default:
 		s.succeed(index, ref, c.Result)
 	}
@@ -366,11 +365,11 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
 	}
 }
 
-func (s *Scheduler) endAttempt(ref taskRef, message []byte) {
+func (s *Scheduler) endAttempt(ref taskRef, message []byte, retry bool) {
 	w, t := s.workflows[ref.workflow], s.task(ref)
 	delete(s.leases, t.Token)
 	t.Result = slices.Clone(message[:min(len(message), t.MaxResultBytes)])
-	if t.Attempts < t.MaxAttempts {
+	if retry && t.Attempts < t.MaxAttempts {
 		t.State = TaskBackoff
 		s.arm(Timer{Kind: BackoffOver, ID: ref.workflow, Task: ref.position, Version: uint64(t.Attempts)})
 		return

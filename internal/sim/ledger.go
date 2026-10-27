@@ -175,9 +175,9 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 		}
 		message := c.Result
 		if c.Success {
-			t.attempts, message = t.MaxAttempts, []byte("the result is larger than the task allows")
+			message = []byte("the result is larger than the task allows")
 		}
-		l.attemptFailed(t, message)
+		l.attemptFailed(t, message, !c.Success)
 		return sched.Result{Status: sched.OK}
 	case sched.Fire:
 		return l.fire(index, c.Timer)
@@ -273,9 +273,9 @@ func (l *ledger) lastLeasedAs(token uint64) *plannedTask {
 	return nil
 }
 
-func (l *ledger) attemptFailed(t *plannedTask, message []byte) {
+func (l *ledger) attemptFailed(t *plannedTask, message []byte, retry bool) {
 	t.leased, t.result = false, message[:min(len(message), t.MaxResultBytes)]
-	if t.attempts < t.MaxAttempts {
+	if retry && t.attempts < t.MaxAttempts {
 		t.waiting, t.since = true, l.w.now
 		return
 	}
@@ -290,7 +290,7 @@ func (l *ledger) fire(index uint64, timer sched.Timer) sched.Result {
 	case sched.LeaseExpired:
 		if t := l.leased(timer.ID); t != nil && t.renewals == timer.Version {
 			l.waited(t.renewed, l.settings.LeaseDuration)
-			l.attemptFailed(t, []byte("the lease expired"))
+			l.attemptFailed(t, []byte("the lease expired"), true)
 			l.w.cover(LeaseRanOut)
 			return done
 		} else if t != nil {
@@ -299,7 +299,7 @@ func (l *ledger) fire(index uint64, timer sched.Timer) sched.Result {
 	case sched.AttemptExpired:
 		if t := l.leased(timer.ID); t != nil {
 			l.waited(t.claimed, l.settings.AttemptDuration)
-			l.attemptFailed(t, []byte("the attempt took too long"))
+			l.attemptFailed(t, []byte("the attempt took too long"), true)
 			l.w.cover(AttemptRanOut)
 			return done
 		}

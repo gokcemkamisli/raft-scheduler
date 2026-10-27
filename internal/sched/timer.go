@@ -62,9 +62,9 @@ func (s *Scheduler) fire(index uint64, t Timer) Result {
 	}
 	switch t.Kind {
 	case LeaseExpired:
-		s.endAttempt(s.leases[t.ID], []byte("the lease expired"))
+		s.endAttempt(s.leases[t.ID], []byte("the lease expired"), true)
 	case AttemptExpired:
-		s.endAttempt(s.leases[t.ID], []byte("the attempt took too long"))
+		s.endAttempt(s.leases[t.ID], []byte("the attempt took too long"), true)
 	case BackoffOver:
 		s.makeReady(index, taskRef{t.ID, t.Task})
 	case RetentionOver:

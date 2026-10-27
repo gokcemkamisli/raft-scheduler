@@ -7,14 +7,14 @@ Caught by: only the active lease completes a task
 Caught by: a command does what the design says
 
 diff --git a/internal/sched/scheduler.go b/internal/sched/scheduler.go
-index b83ff20..615794b 100644
+index 8c5d07d..fb9b0e6 100644
 --- a/internal/sched/scheduler.go
 +++ b/internal/sched/scheduler.go
-@@ -340,7 +340,6 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
+@@ -367,7 +367,6 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
  
- func (s *Scheduler) endAttempt(ref taskRef, message []byte) {
+ func (s *Scheduler) endAttempt(ref taskRef, message []byte, retry bool) {
  	w, t := s.workflows[ref.workflow], s.task(ref)
 -	delete(s.leases, t.Token)
  	t.Result = slices.Clone(message[:min(len(message), t.MaxResultBytes)])
- 	if t.Attempts < t.MaxAttempts {
+ 	if retry && t.Attempts < t.MaxAttempts {
  		t.State = TaskBackoff

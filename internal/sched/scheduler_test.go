@@ -229,6 +229,9 @@ func TestResultThatIsTooLargeFailsTheTask(t *testing.T) {
 	id := l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
 	l.want(CompleteTask(l.want(claim(), OK).Token, true, make([]byte, 51)), OK)
 	l.wantStates(id, WorkflowFailed, TaskFailed)
+	if got := l.workflows[id].Tasks[0].Attempts; got != 1 {
+		t.Errorf("the task shows %d attempts, want 1", got)
+	}
 
 	id = l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
 	l.want(CompleteTask(l.want(claim(), OK).Token, false, make([]byte, 51)), OK)
