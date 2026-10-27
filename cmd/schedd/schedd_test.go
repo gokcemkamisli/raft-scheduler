@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +34,12 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		defer os.RemoveAll(dir) //nolint:errcheck // the system removes it later
-		if out, err := exec.Command("go", "build", "-race", "-o", dir, ".", "../schedctl").CombinedOutput(); err != nil {
+		flag.Parse()
+		build := []string{"build", "-race", "-o", dir, ".", "../schedctl"}
+		if flag.Lookup("test.bench").Value.String() != "" {
+			build = slices.Delete(build, 1, 2) // The race detector would be measured too.
+		}
+		if out, err := exec.Command("go", build...).CombinedOutput(); err != nil {
 			panic(string(out))
 		}
 		binaries = dir
@@ -49,7 +56,7 @@ type member struct {
 	api     schedulerv1.OperatorServiceClient
 }
 
-func newMember(t *testing.T, flags ...string) *member {
+func newMember(t testing.TB, flags ...string) *member {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -87,7 +94,7 @@ func newMember(t *testing.T, flags ...string) *member {
 	return m
 }
 
-func (m *member) start(t *testing.T) {
+func (m *member) start(t testing.TB) {
 	t.Helper()
 	m.process = exec.Command(filepath.Join(binaries, "schedd"), m.args...)
 	m.process.Stdout, m.process.Stderr = m.log, m.log
@@ -96,7 +103,7 @@ func (m *member) start(t *testing.T) {
 	}
 }
 
-func (m *member) kill(t *testing.T) {
+func (m *member) kill(t testing.TB) {
 	t.Helper()
 	if err := m.process.Process.Kill(); err != nil {
 		t.Error(err)
@@ -115,7 +122,7 @@ func (m *member) status() *schedulerv1.GetMemberResponse {
 
 type cluster []*member
 
-func newCluster(t *testing.T, size int, flags ...string) cluster {
+func newCluster(t testing.TB, size int, flags ...string) cluster {
 	t.Helper()
 	var c cluster
 	for range size {
@@ -136,7 +143,7 @@ func (c cluster) addresses() (all []string) {
 	return all
 }
 
-func (c cluster) schedctl(t *testing.T, args ...string) string {
+func (c cluster) schedctl(t testing.TB, args ...string) string {
 	t.Helper()
 	out, err := c.trySchedctl(args...)
 	if err != nil {
@@ -153,7 +160,7 @@ func (c cluster) trySchedctl(args ...string) (string, error) {
 }
 
 // leader waits for one with a higher term than a former one.
-func (c cluster) leader(t *testing.T, former uint64) (*member, uint64) {
+func (c cluster) leader(t testing.TB, former uint64) (*member, uint64) {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		for _, m := range c {

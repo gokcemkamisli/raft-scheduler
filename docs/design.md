@@ -1192,18 +1192,20 @@ connections, so a gRPC stream might survive it.
 
 ## 11. Measurements
 
-An open-loop generator sends at a fixed rate and measures from the time each
-request was **due**, so a stalled server is not hidden by a waiting client.
-Failover time is measured from killing the leader to the first command accepted
-by the next one, over many kills. Hardware, command and raw data are published
-with every number.
+The generator is open-loop: it submits at a fixed rate and measures from the time each request was
+**due**, so a stalled server is not hidden by a waiting client. Failover is measured from killing
+the leader to the first command that the next one accepts.
+
+The results are in the README. The sync dominates: a command waits for the turn that is running,
+for a sync on a majority, and for the sync of the turn in which the leader learns of it. The
+last of these could go if committed entries were applied before the sync. That has not been tried.
 
 ## 12. Open risks
 
 | Risk | Plan |
 |------|------|
 | Encoding the whole state in one turn may stall the loop | Measured: 62 MiB of workflows take 11 to 30 ms, far less than an election timeout. |
-| 4 KiB per batch wastes space with small batches | Measure the write amplification. |
+| 4 KiB per batch wastes space with small batches | Not measured yet. |
 | Checking encoded state after every entry may slow the simulator | Sample by index, the same indices on all members. |
 
 ## 13. Credits
