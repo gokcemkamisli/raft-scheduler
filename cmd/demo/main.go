@@ -204,22 +204,23 @@ func (d *demo) killLeader() error {
 	}
 	var next string
 	ids, err := d.submitDuring(func() error {
+		time.Sleep(2 * time.Second)
 		// Deleting the pod would let the leader hand over first.
 		if _, err := command("", "docker", "exec", node, "pkill", "-9", "-f", "address="+leader+".schedd"); err != nil {
 			return err
 		}
-		return wait("the next leader", time.Minute, func() (ok bool, err error) {
+		if err := wait("the next leader", time.Minute, func() (ok bool, err error) {
 			next, _, err = d.leader()
 			return next != "" && next != leader, err
+		}); err != nil {
+			return err
+		}
+		return wait(leader+" to restart after SIGKILL", time.Minute, func() (bool, error) {
+			out, err := d.kubectl("get", "pod", leader, "-o", "jsonpath={.status.containerStatuses[0].ready} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.exitCode}")
+			return out == "true 1 137", err
 		})
 	})
 	if err != nil {
-		return err
-	}
-	if err := wait(leader+" to restart after SIGKILL", time.Minute, func() (bool, error) {
-		restarts, err := d.kubectl("get", "pod", leader, "-o", "jsonpath={.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.exitCode}")
-		return restarts == "1 137", err
-	}); err != nil {
 		return err
 	}
 	checked("%s was killed with SIGKILL, %s leads", leader, next)
