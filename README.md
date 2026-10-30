@@ -125,18 +125,18 @@ answered. Times count from the moment at which a submission was due, so waiting 
 
 | Workflows per second | Accepted, median | Accepted, p99 | Task starts, median | Task starts, p99 |
 |---:|---:|---:|---:|---:|
-| 100 | 41 ms | 60 ms | 72 ms | 102 ms |
-| 1,000 | 34 ms | 47 ms | 66 ms | 82 ms |
-| 4,000 | 34 ms | 47 ms | 65 ms | 81 ms |
-| 8,000 | 34 ms | 48 ms | 66 ms | 81 ms |
+| 100 | 35 ms | 47 ms | 66 ms | 84 ms |
+| 1,000 | 33 ms | 47 ms | 62 ms | 81 ms |
+| 4,000 | 35 ms | 48 ms | 68 ms | 84 ms |
+| 8,000 | 36 ms | 51 ms | 69 ms | 89 ms |
 
 The time hardly depends on the load, because it is spent waiting for the disk. One write takes all
 commands that have arrived, so more load makes the writes larger, not more frequent. A write that
 really reaches this SSD takes 3.9 ms, and 9.8 ms while the other two members write to it too. I have
 not measured members on separate machines, or a rate at which it breaks down.
 
-**Failover.** After `kill -9` of the leader, the next one accepted a workflow within 1.37 s in the
-median of 20 kills, and within 1.91 s in the slowest. The election timeout is 1 s and can be set lower.
+**Failover.** After `kill -9` of the leader, the next one accepted a workflow within 1.41 s in the
+median of 20 kills, and within 2.03 s in the slowest. The election timeout is 1 s and can be set lower.
 
 ## How it is tested
 
