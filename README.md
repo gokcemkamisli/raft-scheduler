@@ -121,9 +121,14 @@ model, and the alternatives that were rejected.
 
 ## Performance
 
-Three members and all clients on one laptop (Apple M5 Max, macOS 27.2, default settings, `make
-bench`). Workflows of one task arrive at a fixed rate for 8 s, whether or not earlier ones were
-answered. Times count from the moment at which a submission was due, so waiting is included.
+Three members and all clients on one laptop (Apple M5 Max, macOS 27.2, `make bench`).
+Workflows of one task arrive at a fixed rate for 8 s, whether or not earlier ones were answered.
+Times count from the moment at which a submission was due, so waiting is included.
+
+These are bursts. The benchmark deletes finished workflows after 5 s; by default they are kept for
+24 hours. The 64 MiB of state hold about 160,000 small workflows, so with the default the
+cluster is full after 20 s at 8,000 per second, and sustains about 2 per second over a day.
+`-retention` of `schedd` sets the time when a cluster is created.
 
 | Workflows per second | Accepted, median | Accepted, p99 | Task starts, median | Task starts, p99 |
 |---:|---:|---:|---:|---:|
@@ -162,7 +167,9 @@ like a conflict in the log (`24967e8`). But reviews found bugs that it was blind
 ## Limits
 
 - No TLS and no authentication. Whoever reaches the port can submit work and change the members.
-- One Raft group, and the state fits in memory. A payload or result has at most 16 KiB.
+- One Raft group, and the state fits in memory. Finished workflows count until they are deleted,
+  after 24 hours by default. When the state is full, new workflows are refused.
+- A payload or result has at most 16 KiB, and one attempt of a task at most an hour.
 - If a client crashes before it learns the outcome of a submission, a new one cannot find out
   whether the workflow exists. There are no keys chosen by the client.
 - Clients and workers get a list of addresses and do not learn new ones.
