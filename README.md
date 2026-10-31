@@ -25,15 +25,17 @@ done
 ```
 
 The first one begins the cluster. The others join it as learners, and become voters once they
-have caught up. `member add` prints the ID that `member promote` needs.
+have caught up:
 
 ```sh
 bin/schedctl bootstrap localhost:7001
-bin/schedctl -members localhost:7001 member add localhost:7002
-bin/schedctl -members localhost:7001 member promote <id>
+for i in 2 3; do
+  id=$(bin/schedctl -members localhost:7001 member add localhost:700$i | awk '{print $2}')
+  bin/schedctl -members localhost:7001 member promote $id
+done
 ```
 
-After the same for `localhost:7003`, start a worker and submit a workflow of two tasks:
+Start a worker and submit a workflow of two tasks. `submit` prints the ID that `get` needs:
 
 ```sh
 MEMBERS=localhost:7001,localhost:7002,localhost:7003
@@ -50,7 +52,13 @@ TASK  TYPE  STATE      ATTEMPTS  TOKEN  RESULT
 1     join  succeeded  1         16     "a+b"
 ```
 
-Now kill a member and submit again.
+Now kill the first member and submit again. The last line stops the rest:
+
+```sh
+pkill -9 -f 'schedd -listen localhost:7001'
+echo '[{"type": "join", "payload": "c"}]' | bin/schedctl -members $MEMBERS submit -
+pkill -f 'bin/(schedd|demoworker)'
+```
 
 `make demo` needs docker, kind and kubectl. It runs five members on a local Kubernetes and checks
 three things:
