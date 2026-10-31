@@ -9,6 +9,10 @@ repository, so there is no database and no etcd next to it.
   and the scheduler accepts a result only from the active lease.
 - **A repeated request runs once**, also if the leader died before it could answer.
 
+It is for a small service that needs retries, dependencies and leases that survive a crash, but no
+database to operate. [Temporal](https://temporal.io) does far more: workflows written as code, long
+histories, many languages. Choose it for anything large. This project is small enough to read.
+
 It keeps its state in memory, 64 MiB by default, and has neither TLS nor authentication: run it
 on a private network. See [Limits](#limits).
 
