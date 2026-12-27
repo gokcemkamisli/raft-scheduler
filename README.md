@@ -1,5 +1,7 @@
 # raft-scheduler
 
+[![CI](https://github.com/gokcemkamisli/raft-scheduler/actions/workflows/ci.yml/badge.svg)](https://github.com/gokcemkamisli/raft-scheduler/actions/workflows/ci.yml)
+
 A workflow scheduler that survives the loss of machines, written in Go. Clients submit graphs of
 tasks, and workers run them. The state is replicated by a Raft implementation written for this
 repository, so there is no database and no etcd next to it.
