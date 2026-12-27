@@ -11,7 +11,9 @@ lint: ## Check formatting, errors, switches and package rules
 	@golangci-lint run || { cat .golangci-help.txt; exit 1; }
 	go test ./internal/arch
 
-proto: ## Generate the gRPC code
+proto: ## Generate the gRPC code; needs buf
+	GOBIN=$(CURDIR)/tools/bin go install google.golang.org/protobuf/cmd/protoc-gen-go
+	GOBIN=$(CURDIR)/tools/bin go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
 	buf format -w && buf lint && buf generate
 
 test: ## Run all tests with the race detector
