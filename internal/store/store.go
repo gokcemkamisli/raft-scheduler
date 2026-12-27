@@ -354,11 +354,6 @@ func (s *Store) oldestNeeded(firstKept uint64) int {
 			return i
 		}
 	}
-	for i, g := range s.segments {
-		if g.low != noEntries {
-			return i
-		}
-	}
 	return len(s.segments) - 1
 }
 
