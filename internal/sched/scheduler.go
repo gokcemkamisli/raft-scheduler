@@ -38,6 +38,7 @@ const (
 	maxTypeBytes     = 100
 	maxTypes         = 32 // in one claim
 	maxAttempts      = 1000
+	messageBytes     = 256 // An error message of this size is kept, whatever the task allows.
 	taskOverhead     = 200
 	workflowOverhead = 200
 )
@@ -368,7 +369,7 @@ func (s *Scheduler) succeed(index uint64, ref taskRef, result []byte) {
 func (s *Scheduler) endAttempt(ref taskRef, message []byte, retry bool) {
 	w, t := s.workflows[ref.workflow], s.task(ref)
 	delete(s.leases, t.Token)
-	t.Result = slices.Clone(message[:min(len(message), t.MaxResultBytes)])
+	t.Result = slices.Clone(message[:min(len(message), t.reserved())])
 	if retry && t.Attempts < t.MaxAttempts {
 		t.State = TaskBackoff
 		s.arm(Timer{Kind: BackoffOver, ID: ref.workflow, Task: ref.position, Version: uint64(t.Attempts)})
@@ -385,7 +386,7 @@ func (s *Scheduler) remove(id uint64) {
 	delete(s.workflows, id)
 }
 
-// cost reserves the space for the largest result, so a completion always fits.
+// cost reserves the space for the largest result or message, so a completion always fits.
 func (w *Workflow) cost() int {
 	sum := workflowOverhead
 	for i := range w.Tasks {
@@ -394,8 +395,10 @@ func (w *Workflow) cost() int {
 	return sum
 }
 
+func (t *Task) reserved() int { return max(t.MaxResultBytes, messageBytes) }
+
 func (t *Task) cost() int {
-	result := t.MaxResultBytes
+	result := t.reserved()
 	if t.finished() {
 		result = len(t.Result)
 	}

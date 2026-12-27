@@ -210,7 +210,7 @@ func (w *plannedWorkflow) bytes() int {
 	for _, t := range w.tasks {
 		sum += 200 + len(t.Type) + len(t.Payload) + 8*len(t.Dependencies)
 		if w.state == sched.WorkflowRunning && t.succeeded == 0 {
-			sum += t.MaxResultBytes
+			sum += max(t.MaxResultBytes, 256)
 		} else {
 			sum += len(t.result)
 		}
@@ -274,7 +274,7 @@ func (l *ledger) lastLeasedAs(token uint64) *plannedTask {
 }
 
 func (l *ledger) attemptFailed(t *plannedTask, message []byte, retry bool) {
-	t.leased, t.result = false, message[:min(len(message), t.MaxResultBytes)]
+	t.leased, t.result = false, message[:min(len(message), max(t.MaxResultBytes, 256))]
 	if retry && t.attempts < t.MaxAttempts {
 		t.waiting, t.since = true, l.w.now
 		return

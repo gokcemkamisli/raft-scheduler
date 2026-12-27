@@ -796,8 +796,8 @@ configured, and the durations, are fixed at bootstrap and stored in the snapshot
 are constants of the code.
 
 **Space is reserved at submission.** A workflow is charged for its encoded size, a
-fixed overhead for itself and per task, and `maxResultBytes` for every task. If that does not fit,
-`SubmitWorkflow` returns `OverCapacity`. A completion therefore always fits and
+fixed overhead for itself and per task, and `maxResultBytes` for every task, but at least
+256 bytes. If that does not fit, `SubmitWorkflow` returns `OverCapacity`. A completion therefore always fits and
 finished work never waits for space. When a task ends, its reservation shrinks to
 the real size; when retention removes the workflow, the rest is released. The size
 is computed from the encoded fields, not from Go memory, so it is the same on every
@@ -805,7 +805,8 @@ member.
 
 A result larger than the task's `maxResultBytes` is recorded as a failed attempt
 that is not retried. The task ends, instead of being refused and running forever.
-Error messages are cut to the reserved size.
+Error messages are cut to the reserved size, which is at least 256 bytes: a task that returns
+nothing must still say why it failed.
 
 **Sessions have their own budget,** a fixed amount each, reserved when they open.
 If they shared the workflow budget, a full scheduler could refuse the workers that

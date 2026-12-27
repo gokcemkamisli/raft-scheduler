@@ -120,7 +120,8 @@ func TestResultIsReported(t *testing.T) {
 		want    string
 	}{
 		{"success", "result", nil, true, "result"},
-		{"failure", "ignored", errors.New("message"), false, "message"},
+		{"failure", "ignored", errors.New("longer than a result"), false, "longer than a result"},
+		{"huge failure", "", errors.New(strings.Repeat("x", 1000)), false, strings.Repeat("x", 256)},
 		{"result far over the limit", strings.Repeat("x", 1000), nil, true, strings.Repeat("x", 11)},
 	} {
 		t.Run(test.name, func(t *testing.T) {

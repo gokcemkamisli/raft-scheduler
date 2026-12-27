@@ -15,6 +15,9 @@ import (
 	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
 )
 
+// messageBytes of an error are always kept. The cluster has the same constant.
+const messageBytes = 256
+
 // Handler runs one attempt of a task. The context ends once the lease seems lost. That only saves
 // work: another worker may already run the same task. Pass the token to every resource that the
 // handler writes to, and let the resource refuse a token lower than one it has seen.
@@ -122,11 +125,12 @@ func (s *slot) execute(ctx context.Context, handler Handler, l *schedulerv1.Clai
 	lose()
 	<-running.Done()
 
-	if err != nil {
-		result = []byte(err.Error())
-	}
 	// One byte too many is enough for the cluster to refuse the result, which could be huge.
-	result = result[:min(len(result), int(l.GetMaxResultBytes())+1)]
+	limit := int(l.GetMaxResultBytes()) + 1
+	if err != nil {
+		result, limit = []byte(err.Error()), max(limit, messageBytes)
+	}
+	result = result[:min(len(result), limit)]
 	// A worker that is stopped still reports, but not for longer than the lease can last.
 	patient, cancel := context.WithCancel(background)
 	defer cancel()

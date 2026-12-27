@@ -15,6 +15,6 @@ index 8c5d07d..fb9b0e6 100644
  func (s *Scheduler) endAttempt(ref taskRef, message []byte, retry bool) {
  	w, t := s.workflows[ref.workflow], s.task(ref)
 -	delete(s.leases, t.Token)
- 	t.Result = slices.Clone(message[:min(len(message), t.MaxResultBytes)])
+ 	t.Result = slices.Clone(message[:min(len(message), t.reserved())])
  	if retry && t.Attempts < t.MaxAttempts {
  		t.State = TaskBackoff

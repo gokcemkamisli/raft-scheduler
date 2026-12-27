@@ -234,15 +234,24 @@ func TestResultThatIsTooLargeFailsTheTask(t *testing.T) {
 	}
 
 	id = l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
-	l.want(CompleteTask(l.want(claim(), OK).Token, false, make([]byte, 51)), OK)
-	if got := len(l.workflows[id].Tasks[0].Result); got != 50 {
-		t.Errorf("error message of %d bytes is kept, want 50", got)
+	l.want(CompleteTask(l.want(claim(), OK).Token, false, make([]byte, messageBytes+1)), OK)
+	if got := len(l.workflows[id].Tasks[0].Result); got != messageBytes {
+		t.Errorf("error message of %d bytes is kept, want %d", got, messageBytes)
+	}
+}
+
+func TestTaskWithoutAResultSaysWhyItFailed(t *testing.T) {
+	l := newLog(t, small())
+	id := l.want(SubmitWorkflow([]TaskSpec{{Type: "a", MaxAttempts: 1}}), OK).Workflow
+	l.want(CompleteTask(l.want(claim(), OK).Token, false, []byte("disk full")), OK)
+	if got := string(l.workflows[id].Tasks[0].Result); got != "disk full" {
+		t.Errorf("error message = %q, want %q", got, "disk full")
 	}
 }
 
 func TestFullSchedulerStillAcceptsResults(t *testing.T) {
 	s := small()
-	s.TotalBytes = 2 * (workflowOverhead + taskOverhead + len("a") + len("payload") + 50)
+	s.TotalBytes = 2 * (workflowOverhead + taskOverhead + len("a") + len("payload") + messageBytes)
 	l := newLog(t, s)
 	submit := SubmitWorkflow([]TaskSpec{spec("a")})
 	l.want(submit, OK)
