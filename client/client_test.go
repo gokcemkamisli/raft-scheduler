@@ -115,7 +115,7 @@ func TestRefusalsHaveErrors(t *testing.T) {
 	}
 	for code, want := range map[codes.Code]error{
 		codes.InvalidArgument: ErrInvalid, codes.NotFound: ErrNotFound, codes.FailedPrecondition: ErrNotRunning,
-		codes.ResourceExhausted: ErrNoRoom, codes.Aborted: ErrSessionEnded,
+		codes.ResourceExhausted: ErrNoRoom, codes.AlreadyExists: ErrKeyTaken, codes.Aborted: ErrSessionEnded,
 	} {
 		c.refusal = status.Error(code, "the reason")
 		_, err := s.Submit(t.Context(), nil)
@@ -140,6 +140,11 @@ func TestImpossibleWorkflowIsNotSent(t *testing.T) {
 	} {
 		if _, err := s.Submit(t.Context(), tasks); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+	for _, key := range []string{"", "caf\xe9"} {
+		if _, err := s.SubmitWithKey(t.Context(), key, []Task{{Type: "a"}}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("key %q: %v, want ErrInvalid", key, err)
 		}
 	}
 	if c.requests != 0 {

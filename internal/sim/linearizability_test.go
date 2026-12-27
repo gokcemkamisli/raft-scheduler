@@ -22,6 +22,7 @@ type view struct {
 }
 
 type known struct {
+	key   string
 	ended sched.WorkflowState // 0 while it may be running
 	tasks []knownTask
 }
@@ -45,17 +46,9 @@ func (v view) step(op Operation) (bool, view) {
 	}
 	v.sessions = maps.Clone(v.sessions)
 	v.sessions[op.Session] = op.Seq
-	ok := op.Result.Status == sched.OK
 	switch op.Command.Kind {
 	case sched.Submit:
-		if !ok {
-			return op.Result.Status == sched.OverCapacity, v
-		}
-		w := known{}
-		for _, spec := range op.Command.Tasks {
-			w.tasks = append(w.tasks, knownTask{TaskSpec: spec})
-		}
-		return v.issue(op.Result.Workflow), v.with(op.Result.Workflow, w)
+		return v.submit(op.Command, op.Result)
 	case sched.Cancel:
 		w := v.workflows[op.Command.Workflow]
 		switch op.Result.Status {
@@ -65,7 +58,7 @@ func (v view) step(op Operation) (bool, view) {
 			return possible, v.with(op.Command.Workflow, w)
 		case sched.NotRunning, sched.NotFound:
 			return w.mayHaveEnded(), v.with(op.Command.Workflow, w.failed())
-		case sched.Invalid, sched.StaleLease, sched.OverCapacity:
+		case sched.Invalid, sched.StaleLease, sched.OverCapacity, sched.KeyTaken:
 		}
 		return false, v
 	case sched.Claim:
@@ -75,6 +68,39 @@ func (v view) step(op Operation) (bool, view) {
 	case sched.Fire:
 	}
 	return false, v
+}
+
+func (v view) submit(c sched.Command, r sched.Result) (bool, view) {
+	if id := v.newestWithKey(c.Key); id != 0 {
+		w := v.workflows[id]
+		same := slices.EqualFunc(w.tasks, c.Tasks, func(t knownTask, s sched.TaskSpec) bool { return reflect.DeepEqual(t.TaskSpec, s) })
+		switch {
+		case r.Status == sched.KeyTaken:
+			return !same, v
+		case r.Status == sched.OK && r.Workflow == id:
+			return same, v
+		case !w.mayHaveEnded():
+			return false, v
+		}
+		v = v.with(id, w.failed()) // It is gone.
+	}
+	if r.Status != sched.OK {
+		return r.Status == sched.OverCapacity, v
+	}
+	w := known{key: c.Key}
+	for _, spec := range c.Tasks {
+		w.tasks = append(w.tasks, knownTask{TaskSpec: spec})
+	}
+	return v.issue(r.Workflow), v.with(r.Workflow, w)
+}
+
+func (v view) newestWithKey(key string) (newest uint64) {
+	for id, w := range v.workflows {
+		if key != "" && w.key == key {
+			newest = max(newest, id)
+		}
+	}
+	return newest
 }
 
 func (v *view) issue(id uint64) bool {
@@ -223,6 +249,9 @@ func TestImpossibleHistoriesAreNotLinearizable(t *testing.T) {
 	submit := Operation{Session: 2, Seq: 1, Command: sched.Command{Kind: sched.Submit, Tasks: specs}, Result: ok(sched.Result{Workflow: 5})}
 	earlier := submit // It has the lower ID, but the higher number.
 	earlier.Seq, earlier.Result.Workflow = 2, 3
+	keyed := func(seq, workflow uint64, tasks []sched.TaskSpec) Operation {
+		return Operation{Session: 2, Seq: seq, Command: sched.Command{Kind: sched.Submit, Key: "k", Tasks: tasks}, Result: ok(sched.Result{Workflow: workflow})}
+	}
 	claim := func(seq uint64, task int, token uint64) Operation {
 		return Operation{Session: 3, Seq: seq, Command: sched.Command{Kind: sched.Claim, Types: []string{"a"}}, Result: ok(sched.Result{Workflow: 5, Task: task, Token: token})}
 	}
@@ -240,6 +269,9 @@ func TestImpossibleHistoriesAreNotLinearizable(t *testing.T) {
 		// Operations without times follow one another.
 		history []Operation
 	}{
+		{"a key finds its workflow", porcupine.Ok, []Operation{keyed(1, 5, specs), keyed(2, 5, specs)}},
+		{"a key gets a second workflow", porcupine.Illegal, []Operation{keyed(1, 5, specs), claim(1, 0, 7), complete(4, 1, 7, sched.OK), claim(2, 1, 9), keyed(2, 11, specs), complete(4, 2, 9, sched.OK)}},
+		{"a key finds a workflow with other tasks", porcupine.Illegal, []Operation{keyed(1, 5, specs), keyed(2, 5, specs[:1])}},
 		{"a lease that expired in between", porcupine.Ok, []Operation{submit, claim(1, 0, 7), claim(2, 0, 9), complete(4, 1, 7, sched.StaleLease), complete(4, 2, 9, sched.OK), claim(3, 1, 11)}},
 		{"a stale completion is accepted", porcupine.Illegal, []Operation{submit, claim(1, 0, 7), claim(2, 0, 9), complete(4, 1, 7, sched.OK)}},
 		{"a completion is accepted twice", porcupine.Illegal, []Operation{submit, claim(1, 0, 7), complete(4, 1, 7, sched.OK), complete(4, 2, 7, sched.OK)}},

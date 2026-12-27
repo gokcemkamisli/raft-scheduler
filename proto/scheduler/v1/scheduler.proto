@@ -63,6 +63,8 @@ message SubmitWorkflowRequest {
   uint64 session = 1;
   uint64 seq = 2;
   repeated TaskSpec tasks = 3;
+  // If a workflow has this key, the answer is that workflow. Empty means none.
+  string key = 4;
 }
 
 message SubmitWorkflowResponse {

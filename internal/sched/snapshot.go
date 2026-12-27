@@ -22,8 +22,7 @@ func (s *Scheduler) Restore(state []byte) {
 	d := decoder{rest: state}
 	restored := New(decodeSettings(&d))
 	for range d.items() {
-		w := decodeWorkflow(&d)
-		restored.workflows[w.ID] = w
+		restored.add(decodeWorkflow(&d))
 	}
 	if err := d.end(); err != nil {
 		panic(fmt.Sprintf("sched: restoring a snapshot: %v", err))
@@ -72,6 +71,7 @@ func decodeSettings(d *decoder) Settings {
 
 func (w *Workflow) encode(e *encoder) {
 	e.uint(w.ID)
+	e.string(w.Key)
 	e.byte(byte(w.State))
 	e.int(len(w.Tasks))
 	for i := range w.Tasks {
@@ -87,7 +87,7 @@ func (w *Workflow) encode(e *encoder) {
 }
 
 func decodeWorkflow(d *decoder) *Workflow {
-	w := &Workflow{ID: d.uint(), State: WorkflowState(d.byte())}
+	w := &Workflow{ID: d.uint(), Key: d.string(), State: WorkflowState(d.byte())}
 	for range d.items() {
 		w.Tasks = append(w.Tasks, Task{
 			TaskSpec: decodeTaskSpec(d),

@@ -3,6 +3,7 @@ package sim
 import (
 	"cmp"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -30,6 +31,7 @@ type account struct {
 
 type plannedWorkflow struct {
 	submitted uint64
+	key       string
 	at, ended time.Duration
 	state     sched.WorkflowState
 	tasks     []*plannedTask
@@ -127,7 +129,7 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 	stale := sched.Result{Status: sched.StaleLease}
 	switch c.Kind {
 	case sched.Submit:
-		return l.submit(index, c.Tasks)
+		return l.submit(index, c.Key, c.Tasks)
 	case sched.Cancel:
 		w := l.workflows[c.Workflow]
 		switch {
@@ -185,17 +187,27 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 	return sched.Result{Status: sched.Invalid}
 }
 
-func (l *ledger) submit(index uint64, specs []sched.TaskSpec) sched.Result {
-	if l.settings.Validate(specs) != nil {
+func (l *ledger) submit(index uint64, key string, specs []sched.TaskSpec) sched.Result {
+	if l.settings.Validate(key, specs) != nil {
 		return sched.Result{Status: sched.Invalid}
 	}
-	w := &plannedWorkflow{submitted: index, at: l.w.now, state: sched.WorkflowRunning}
+	w := &plannedWorkflow{submitted: index, key: key, at: l.w.now, state: sched.WorkflowRunning}
 	for i, spec := range specs {
 		w.tasks = append(w.tasks, &plannedTask{TaskSpec: spec, workflow: w, position: i})
 	}
 	bytes := w.bytes()
 	for _, id := range sortedKeys(l.workflows) {
-		bytes += l.workflows[id].bytes()
+		other := l.workflows[id]
+		switch {
+		case key == "" || other.key != key:
+			bytes += other.bytes()
+		case slices.EqualFunc(other.tasks, specs, func(t *plannedTask, s sched.TaskSpec) bool { return reflect.DeepEqual(t.TaskSpec, s) }):
+			l.w.cover(KeyFound)
+			return sched.Result{Status: sched.OK, Workflow: id}
+		default:
+			l.w.cover(KeyRefused)
+			return sched.Result{Status: sched.KeyTaken}
+		}
 	}
 	if bytes > l.settings.TotalBytes {
 		l.w.cover(RefusedForSpace)
@@ -206,7 +218,7 @@ func (l *ledger) submit(index uint64, specs []sched.TaskSpec) sched.Result {
 }
 
 func (w *plannedWorkflow) bytes() int {
-	sum := 200
+	sum := 200 + len(w.key)
 	for _, t := range w.tasks {
 		sum += 200 + len(t.Type) + len(t.Payload) + 8*len(t.Dependencies)
 		if w.state == sched.WorkflowRunning && t.succeeded == 0 {
@@ -345,7 +357,7 @@ func (l *ledger) compare(s *sched.Scheduler) string {
 	for _, id := range sortedKeys(l.workflows) {
 		want := l.workflows[id]
 		have, ok := s.Workflow(id)
-		if !ok || have.State != want.state || len(have.Tasks) != len(want.tasks) {
+		if !ok || have.Key != want.key || have.State != want.state || len(have.Tasks) != len(want.tasks) {
 			return fmt.Sprintf("workflow %d is %+v, want %+v", id, have, *want)
 		}
 		for i, t := range want.tasks {

@@ -139,6 +139,14 @@ func TestRefusalsHaveCodes(t *testing.T) {
 	if wantCode(t, "a task without attempts", err, codes.InvalidArgument); !strings.Contains(err.Error(), "0 attempts") {
 		t.Errorf("the reason is missing: %v", err)
 	}
+	other := openSession(t, c, schedulerv1.Owner_OWNER_CLIENT)
+	keyed := &schedulerv1.SubmitWorkflowRequest{Session: other, Seq: 1, Key: "k", Tasks: []*schedulerv1.TaskSpec{{Type: "b", MaxAttempts: 1}}}
+	if _, err := c.SubmitWorkflow(ctx, keyed); err != nil {
+		t.Error(err)
+	}
+	keyed.Seq, keyed.Tasks[0].MaxAttempts = 2, 2
+	_, err = c.SubmitWorkflow(ctx, keyed)
+	wantCode(t, "a key for other tasks", err, codes.AlreadyExists)
 	_, err = c.CancelWorkflow(ctx, &schedulerv1.CancelWorkflowRequest{Session: client, Seq: 2, Workflow: 1 << 40})
 	wantCode(t, "cancelling an unknown workflow", err, codes.NotFound)
 	_, err = c.GetWorkflow(ctx, &schedulerv1.GetWorkflowRequest{Workflow: 1 << 40})

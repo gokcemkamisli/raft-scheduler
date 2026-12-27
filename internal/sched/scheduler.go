@@ -36,6 +36,7 @@ func DefaultSettings() Settings {
 
 const (
 	maxTypeBytes     = 100
+	maxKeyBytes      = 100
 	maxTypes         = 32 // in one claim
 	maxAttempts      = 1000
 	messageBytes     = 256 // An error message of this size is kept, whatever the task allows.
@@ -43,7 +44,10 @@ const (
 	workflowOverhead = 200
 )
 
-func (s Settings) Validate(tasks []TaskSpec) error {
+func (s Settings) Validate(key string, tasks []TaskSpec) error {
+	if len(key) > maxKeyBytes {
+		return fmt.Errorf("key has %d bytes, want at most %d", len(key), maxKeyBytes)
+	}
 	if len(tasks) == 0 || len(tasks) > s.Tasks {
 		return fmt.Errorf("%d tasks, want 1 to %d", len(tasks), s.Tasks)
 	}
@@ -104,6 +108,7 @@ const (
 
 type Workflow struct {
 	ID    uint64 // index of the entry that submitted it
+	Key   string // chosen by the client, or empty
 	State WorkflowState
 	Tasks []Task
 }
@@ -132,6 +137,7 @@ type Scheduler struct {
 
 	// All below follows from the workflows.
 	used   int                  // bytes, see cost
+	keys   map[string]uint64    // workflow of each
 	ready  map[string][]taskRef // by type, the one that has been ready for longest first
 	leases map[uint64]taskRef   // by token
 
@@ -152,12 +158,17 @@ func (s *Scheduler) Stats() Stats {
 }
 
 // Validate says why SubmitWorkflow would be Invalid.
-func (s *Scheduler) Validate(tasks []TaskSpec) error { return s.settings.Validate(tasks) }
+func (s *Scheduler) Validate(key string, tasks []TaskSpec) error {
+	return s.settings.Validate(key, tasks)
+}
 
 func (s *Scheduler) LeaseDuration() time.Duration { return s.settings.LeaseDuration }
 
 func New(s Settings) *Scheduler {
-	return &Scheduler{settings: s, workflows: map[uint64]*Workflow{}, ready: map[string][]taskRef{}, leases: map[uint64]taskRef{}}
+	return &Scheduler{
+		settings: s, workflows: map[uint64]*Workflow{},
+		keys: map[string]uint64{}, ready: map[string][]taskRef{}, leases: map[uint64]taskRef{},
+	}
 }
 
 func (s *Scheduler) task(ref taskRef) *Task { return &s.workflows[ref.workflow].Tasks[ref.position] }
@@ -171,7 +182,7 @@ func (s *Scheduler) Apply(index uint64, b []byte) []byte {
 	}
 	switch c.Kind {
 	case Submit:
-		return s.submit(index, c.Tasks).encode()
+		return s.submit(index, c.Key, c.Tasks).encode()
 	case Cancel:
 		return s.cancel(c.Workflow).encode()
 	case Claim:
@@ -187,11 +198,17 @@ func (s *Scheduler) Apply(index uint64, b []byte) []byte {
 	}
 }
 
-func (s *Scheduler) submit(index uint64, specs []TaskSpec) Result {
-	if s.settings.Validate(specs) != nil {
+func (s *Scheduler) submit(index uint64, key string, specs []TaskSpec) Result {
+	if s.settings.Validate(key, specs) != nil {
 		return Result{Status: Invalid}
 	}
-	w := &Workflow{ID: index, State: WorkflowRunning}
+	if id, ok := s.keys[key]; ok {
+		if !slices.EqualFunc(s.workflows[id].Tasks, specs, func(t Task, spec TaskSpec) bool { return t.equal(spec) }) {
+			return Result{Status: KeyTaken}
+		}
+		return Result{Status: OK, Workflow: id}
+	}
+	w := &Workflow{ID: index, Key: key, State: WorkflowRunning}
 	for _, spec := range specs {
 		w.Tasks = append(w.Tasks, Task{TaskSpec: spec, State: TaskBlocked})
 	}
@@ -199,9 +216,16 @@ func (s *Scheduler) submit(index uint64, specs []TaskSpec) Result {
 		return Result{Status: OverCapacity}
 	}
 	s.used += w.cost()
-	s.workflows[w.ID] = w
+	s.add(w)
 	s.unblock(index, w)
 	return Result{Status: OK, Workflow: w.ID}
+}
+
+func (s *Scheduler) add(w *Workflow) {
+	s.workflows[w.ID] = w
+	if w.Key != "" {
+		s.keys[w.Key] = w.ID
+	}
 }
 
 func (s *Scheduler) unblock(index uint64, w *Workflow) {
@@ -289,7 +313,7 @@ func (s *Scheduler) Workflow(id uint64) (Workflow, bool) {
 	if w == nil {
 		return Workflow{}, false
 	}
-	return Workflow{ID: w.ID, State: w.State, Tasks: slices.Clone(w.Tasks)}, true
+	return Workflow{ID: w.ID, Key: w.Key, State: w.State, Tasks: slices.Clone(w.Tasks)}, true
 }
 
 func ValidateTypes(types []string) error {
@@ -382,13 +406,15 @@ func (s *Scheduler) endAttempt(ref taskRef, message []byte, retry bool) {
 }
 
 func (s *Scheduler) remove(id uint64) {
-	s.used -= s.workflows[id].cost()
+	w := s.workflows[id]
+	s.used -= w.cost()
 	delete(s.workflows, id)
+	delete(s.keys, w.Key)
 }
 
 // cost reserves the space for the largest result or message, so a completion always fits.
 func (w *Workflow) cost() int {
-	sum := workflowOverhead
+	sum := workflowOverhead + len(w.Key)
 	for i := range w.Tasks {
 		sum += w.Tasks[i].cost()
 	}

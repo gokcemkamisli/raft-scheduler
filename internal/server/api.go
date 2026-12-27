@@ -134,6 +134,8 @@ func codeOfResult(s sched.Status) error {
 		return status.Error(codes.FailedPrecondition, "the lease has ended")
 	case sched.OverCapacity:
 		return status.Error(codes.ResourceExhausted, "no room for the workflow")
+	case sched.KeyTaken:
+		return status.Error(codes.AlreadyExists, "the key belongs to a workflow with other tasks")
 	default:
 		return status.Errorf(codes.Internal, "unknown status %d", s)
 	}
@@ -179,9 +181,9 @@ func (a schedulerAPI) SubmitWorkflow(ctx context.Context, r *schedulerv1.SubmitW
 		}
 		tasks = append(tasks, spec)
 	}
-	command := sched.SubmitWorkflow(tasks)
+	command := sched.SubmitWorkflow(r.GetKey(), tasks)
 	result, err := callMember(ctx, a.Server, len(command), func(m *member, done func(sched.Result, error)) {
-		if err := m.scheduler.Validate(tasks); err != nil {
+		if err := m.scheduler.Validate(r.GetKey(), tasks); err != nil {
 			done(sched.Result{}, fmt.Errorf("%w: %w", service.ErrInvalid, err))
 			return
 		}

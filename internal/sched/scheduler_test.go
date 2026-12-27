@@ -102,7 +102,7 @@ func claim() []byte { return ClaimTask([]string{"a", "b"}) }
 
 func TestTasksRunInTheOrderOfTheirDependencies(t *testing.T) {
 	l := newLog(t, small())
-	id := l.want(SubmitWorkflow([]TaskSpec{spec("a"), spec("a", 0), spec("b", 0), spec("a", 1, 2)}), OK).Workflow
+	id := l.want(SubmitWorkflow("", []TaskSpec{spec("a"), spec("a", 0), spec("b", 0), spec("a", 1, 2)}), OK).Workflow
 	l.wantStates(id, WorkflowRunning, TaskReady, TaskBlocked, TaskBlocked, TaskBlocked)
 	for _, round := range [][]int{{0}, {1, 2}, {3}} {
 		var tokens []uint64
@@ -125,8 +125,8 @@ func TestTasksRunInTheOrderOfTheirDependencies(t *testing.T) {
 
 func TestClaimTakesTheTaskThatHasBeenReadyForLongest(t *testing.T) {
 	l := newLog(t, small())
-	first := l.want(SubmitWorkflow([]TaskSpec{spec("b"), spec("a", 0)}), OK).Workflow
-	second := l.want(SubmitWorkflow([]TaskSpec{spec("a"), spec("other")}), OK).Workflow
+	first := l.want(SubmitWorkflow("", []TaskSpec{spec("b"), spec("a", 0)}), OK).Workflow
+	second := l.want(SubmitWorkflow("", []TaskSpec{spec("a"), spec("other")}), OK).Workflow
 	token := l.want(ClaimTask([]string{"b"}), OK).Token
 	l.want(CompleteTask(token, true, nil), OK) // Now the older workflow has the newer ready task.
 	for _, want := range []uint64{second, first} {
@@ -149,7 +149,7 @@ func TestOnlyTheActiveLeaseCounts(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLog(t, small())
-			l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK)
+			l.want(SubmitWorkflow("", []TaskSpec{spec("a")}), OK)
 			old := l.want(claim(), OK)
 			end(l, old)
 			l.want(TimerFired(Timer{Kind: BackoffOver, ID: old.Workflow, Version: 1}), map[bool]Status{true: OK, false: NotFound}[l.states(old.Workflow)[0] == TaskBackoff])
@@ -175,7 +175,7 @@ func TestOnlyTheActiveLeaseCounts(t *testing.T) {
 
 func TestTimerThatWasOvertakenDoesNothing(t *testing.T) {
 	l := newLog(t, small())
-	id := l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
+	id := l.want(SubmitWorkflow("", []TaskSpec{spec("a")}), OK).Workflow
 	token := l.want(claim(), OK).Token
 	l.want(RenewLease(token), OK)
 	for _, timer := range []Timer{
@@ -200,7 +200,7 @@ func TestTimerThatWasOvertakenDoesNothing(t *testing.T) {
 
 func TestTaskFailsAfterItsLastAttempt(t *testing.T) {
 	l := newLog(t, small())
-	id := l.want(SubmitWorkflow([]TaskSpec{spec("a"), spec("b"), spec("b", 0), spec("b")}), OK).Workflow
+	id := l.want(SubmitWorkflow("", []TaskSpec{spec("a"), spec("b"), spec("b", 0), spec("b")}), OK).Workflow
 	l.want(CompleteTask(l.want(ClaimTask([]string{"b"}), OK).Token, true, nil), OK)
 	other := l.want(ClaimTask([]string{"b"}), OK).Token
 	for attempt := range uint64(2) {
@@ -226,14 +226,14 @@ func TestTaskFailsAfterItsLastAttempt(t *testing.T) {
 
 func TestResultThatIsTooLargeFailsTheTask(t *testing.T) {
 	l := newLog(t, small())
-	id := l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
+	id := l.want(SubmitWorkflow("", []TaskSpec{spec("a")}), OK).Workflow
 	l.want(CompleteTask(l.want(claim(), OK).Token, true, make([]byte, 51)), OK)
 	l.wantStates(id, WorkflowFailed, TaskFailed)
 	if got := l.workflows[id].Tasks[0].Attempts; got != 1 {
 		t.Errorf("the task shows %d attempts, want 1", got)
 	}
 
-	id = l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
+	id = l.want(SubmitWorkflow("", []TaskSpec{spec("a")}), OK).Workflow
 	l.want(CompleteTask(l.want(claim(), OK).Token, false, make([]byte, messageBytes+1)), OK)
 	if got := len(l.workflows[id].Tasks[0].Result); got != messageBytes {
 		t.Errorf("error message of %d bytes is kept, want %d", got, messageBytes)
@@ -242,7 +242,7 @@ func TestResultThatIsTooLargeFailsTheTask(t *testing.T) {
 
 func TestTaskWithoutAResultSaysWhyItFailed(t *testing.T) {
 	l := newLog(t, small())
-	id := l.want(SubmitWorkflow([]TaskSpec{{Type: "a", MaxAttempts: 1}}), OK).Workflow
+	id := l.want(SubmitWorkflow("", []TaskSpec{{Type: "a", MaxAttempts: 1}}), OK).Workflow
 	l.want(CompleteTask(l.want(claim(), OK).Token, false, []byte("disk full")), OK)
 	if got := string(l.workflows[id].Tasks[0].Result); got != "disk full" {
 		t.Errorf("error message = %q, want %q", got, "disk full")
@@ -253,7 +253,7 @@ func TestFullSchedulerStillAcceptsResults(t *testing.T) {
 	s := small()
 	s.TotalBytes = 2 * (workflowOverhead + taskOverhead + len("a") + len("payload") + messageBytes)
 	l := newLog(t, s)
-	submit := SubmitWorkflow([]TaskSpec{spec("a")})
+	submit := SubmitWorkflow("", []TaskSpec{spec("a")})
 	l.want(submit, OK)
 	l.want(submit, OK)
 	l.want(submit, OverCapacity)
@@ -262,6 +262,30 @@ func TestFullSchedulerStillAcceptsResults(t *testing.T) {
 	l.want(submit, OverCapacity)
 	l.want(TimerFired(Timer{Kind: RetentionOver, ID: r.Workflow}), OK)
 	l.want(submit, OK)
+}
+
+func TestKeyBelongsToOneWorkflow(t *testing.T) {
+	s := small()
+	s.TotalBytes = 700 // for one workflow
+	l := newLog(t, s)
+	submit := SubmitWorkflow("order 42", []TaskSpec{spec("a")})
+	id := l.want(submit, OK).Workflow
+	again := func() {
+		t.Helper()
+		if got := l.want(submit, OK).Workflow; got != id {
+			t.Errorf("the key finds workflow %d, want %d", got, id)
+		}
+	}
+	again()
+	l.want(SubmitWorkflow("order 42", []TaskSpec{spec("b")}), KeyTaken)
+	l.want(SubmitWorkflow("order 42", []TaskSpec{spec("a"), spec("a")}), KeyTaken)
+	l.want(SubmitWorkflow("order 43", []TaskSpec{spec("a")}), OverCapacity)
+	l.want(CompleteTask(l.want(claim(), OK).Token, true, nil), OK)
+	again()
+	l.want(TimerFired(Timer{Kind: RetentionOver, ID: id}), OK)
+	if next := l.want(submit, OK).Workflow; next == id {
+		t.Errorf("the key still finds workflow %d, which is gone", id)
+	}
 }
 
 func TestInvalidWorkflowsAreRefused(t *testing.T) {
@@ -284,15 +308,16 @@ func TestInvalidWorkflowsAreRefused(t *testing.T) {
 		"the same dependency, twice": change(func(t *TaskSpec) { t.Dependencies = []int{1, 1} }),
 	} {
 		l := newLog(t, small())
-		if l.do(SubmitWorkflow(tasks)).Status != Invalid || len(l.workflows) > 0 {
+		if l.do(SubmitWorkflow("", tasks)).Status != Invalid || len(l.workflows) > 0 {
 			t.Errorf("%s: the workflow was accepted", name)
 		}
 	}
 	l := newLog(t, small())
-	l.want(SubmitWorkflow(change(func(t *TaskSpec) {
+	l.want(SubmitWorkflow(strings.Repeat("k", maxKeyBytes+1), []TaskSpec{spec("a")}), Invalid)
+	l.want(SubmitWorkflow(strings.Repeat("k", maxKeyBytes), change(func(t *TaskSpec) {
 		*t = TaskSpec{Type: strings.Repeat("a", maxTypeBytes), Payload: make([]byte, 100), Dependencies: []int{0, 1, 2}, MaxAttempts: maxAttempts, MaxResultBytes: 100}
 	})), OK)
-	l.want(SubmitWorkflow(slices.Repeat([]TaskSpec{spec("a")}, 10)), OK)
+	l.want(SubmitWorkflow("", slices.Repeat([]TaskSpec{spec("a")}, 10)), OK)
 	l.want(ClaimTask(slices.Repeat([]string{"a"}, maxTypes)), OK)
 	l.want(ClaimTask(nil), Invalid)
 	l.want(ClaimTask(make([]string, maxTypes+1)), Invalid)
@@ -330,7 +355,7 @@ func TestRandomCommandsKeepTheSchedulerConsistent(t *testing.T) {
 					for i := range r.IntN(4) {
 						tasks = append(tasks, spec([]string{"a", "b"}[r.IntN(2)], r.IntN(i+1)))
 					}
-					workflows = append(workflows, l.do(SubmitWorkflow(tasks)).Workflow)
+					workflows = append(workflows, l.do(SubmitWorkflow([]string{"", "", "k", "l"}[r.IntN(4)], tasks)).Workflow)
 				case 2, 3:
 					if r := l.do(claim()); r.Status == OK {
 						tokens = append(tokens, r.Token)
@@ -361,7 +386,7 @@ func TestEveryWaitArmsATimer(t *testing.T) {
 			t.Fatalf("new timers (-want +got):\n%s", diff)
 		}
 	}
-	id := l.want(SubmitWorkflow([]TaskSpec{spec("a")}), OK).Workflow
+	id := l.want(SubmitWorkflow("", []TaskSpec{spec("a")}), OK).Workflow
 	want()
 	token := l.want(claim(), OK).Token
 	want(Timer{Kind: LeaseExpired, ID: token}, Timer{Kind: AttemptExpired, ID: token})
@@ -376,7 +401,7 @@ func TestEveryWaitArmsATimer(t *testing.T) {
 // everyKind fits a workflow that is submitted at index 2 and claimed at index 3.
 func everyKind() [][]byte {
 	return [][]byte{
-		SubmitWorkflow([]TaskSpec{spec("a"), spec("b", 0)}), claim(), CompleteTask(3, true, []byte("x")), CompleteTask(3, false, nil),
+		SubmitWorkflow("k", []TaskSpec{spec("a"), spec("b", 0)}), claim(), CompleteTask(3, true, []byte("x")), CompleteTask(3, false, nil),
 		RenewLease(3), CancelWorkflow(2), TimerFired(Timer{Kind: LeaseExpired, ID: 3}), TimerFired(Timer{Kind: BackoffOver, ID: 2, Version: 1}),
 	}
 }
@@ -392,7 +417,7 @@ func TestIncompleteCommandsAreRefused(t *testing.T) {
 }
 
 func TestDecodingStopsAtTheFirstError(t *testing.T) {
-	command := append([]byte{byte(Submit), 100}, bytes.Repeat([]byte{0xff}, 100)...)
+	command := append([]byte{byte(Submit), 0, 100}, bytes.Repeat([]byte{0xff}, 100)...)
 	if c, err := DecodeCommand(command); err == nil || len(c.Tasks) > 1 {
 		t.Errorf("decoded %d tasks, error %v; want one at most and an error", len(c.Tasks), err)
 	}
@@ -400,7 +425,7 @@ func TestDecodingStopsAtTheFirstError(t *testing.T) {
 
 func TestSchedulerKeepsNothingOfItsInput(t *testing.T) {
 	l := newLog(t, small())
-	command := SubmitWorkflow([]TaskSpec{{Type: "a", Payload: []byte("payload"), MaxAttempts: 1, MaxResultBytes: 10}})
+	command := SubmitWorkflow("", []TaskSpec{{Type: "a", Payload: []byte("payload"), MaxAttempts: 1, MaxResultBytes: 10}})
 	l.want(command, OK)
 	completion := CompleteTask(l.want(claim(), OK).Token, true, []byte("result"))
 	l.want(completion, OK)
@@ -424,7 +449,7 @@ func FuzzApply(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, command []byte) {
 		l := newLog(t, small())
-		l.want(SubmitWorkflow([]TaskSpec{spec("a"), spec("b", 0)}), OK)
+		l.want(SubmitWorkflow("", []TaskSpec{spec("a"), spec("b", 0)}), OK)
 		l.want(claim(), OK)
 		l.do(command)
 		l.do(command)

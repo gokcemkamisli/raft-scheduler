@@ -364,6 +364,11 @@ func TestSchedctl(t *testing.T) {
 		t.Errorf("get shows\n%s", out)
 	}
 
+	id = c.schedctl(t, "submit", file, "order 42")
+	if again := c.schedctl(t, "submit", file, "order 42"); again != id {
+		t.Errorf("the same key gives the workflows %s and %s", id, again)
+	}
+
 	_, term := c.leader(t, 0)
 	c.schedctl(t, "transfer")
 	leader, _ := c.leader(t, term)

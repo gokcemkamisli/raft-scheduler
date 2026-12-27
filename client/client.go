@@ -27,6 +27,7 @@ var (
 	ErrNotFound     = errors.New("no such workflow")
 	ErrNotRunning   = errors.New("the workflow has ended")
 	ErrNoRoom       = errors.New("the cluster has no room")
+	ErrKeyTaken     = errors.New("the key is taken")
 )
 
 // maxRequestBytes is above what the cluster accepts, but below 4 MiB. There gRPC refuses a request
@@ -147,7 +148,20 @@ func (s *Session) Close(ctx context.Context) error { return public(s.session.Clo
 
 // Submit returns once a majority of the members has stored the workflow.
 func (s *Session) Submit(ctx context.Context, tasks []Task) (id uint64, err error) {
-	request := &schedulerv1.SubmitWorkflowRequest{}
+	return s.submit(ctx, "", tasks)
+}
+
+// SubmitWithKey may be repeated in any session, also after ErrOutcomeUnknown: it returns the workflow
+// that has the key already, whatever its state. The key is free again when that workflow is deleted.
+func (s *Session) SubmitWithKey(ctx context.Context, key string, tasks []Task) (id uint64, err error) {
+	if key == "" || !utf8.ValidString(key) {
+		return 0, fmt.Errorf("%w: the key %q is empty or not UTF-8", ErrInvalid, key)
+	}
+	return s.submit(ctx, key, tasks)
+}
+
+func (s *Session) submit(ctx context.Context, key string, tasks []Task) (id uint64, err error) {
+	request := &schedulerv1.SubmitWorkflowRequest{Key: key}
 	for i, t := range tasks {
 		if !utf8.ValidString(t.Type) {
 			return 0, fmt.Errorf("%w: the type %q of task %d is not UTF-8", ErrInvalid, t.Type, i)
@@ -185,7 +199,7 @@ func (s *Session) Cancel(ctx context.Context, workflow uint64) error {
 // public hides the status codes, which are not part of this API.
 func public(err error) error {
 	refusals := map[codes.Code]error{
-		codes.InvalidArgument: ErrInvalid, codes.NotFound: ErrNotFound,
+		codes.InvalidArgument: ErrInvalid, codes.NotFound: ErrNotFound, codes.AlreadyExists: ErrKeyTaken,
 		codes.FailedPrecondition: ErrNotRunning, codes.ResourceExhausted: ErrNoRoom,
 	}
 	if refusal, ok := refusals[status.Code(err)]; ok {

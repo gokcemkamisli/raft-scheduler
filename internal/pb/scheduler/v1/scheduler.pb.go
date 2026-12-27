@@ -436,10 +436,12 @@ func (x *TaskSpec) GetMaxResultBytes() uint32 {
 }
 
 type SubmitWorkflowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       uint64                 `protobuf:"varint,1,opt,name=session,proto3" json:"session,omitempty"`
-	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
-	Tasks         []*TaskSpec            `protobuf:"bytes,3,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session uint64                 `protobuf:"varint,1,opt,name=session,proto3" json:"session,omitempty"`
+	Seq     uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	Tasks   []*TaskSpec            `protobuf:"bytes,3,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// If a workflow has this key, the answer is that workflow. Empty means none.
+	Key           string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -493,6 +495,13 @@ func (x *SubmitWorkflowRequest) GetTasks() []*TaskSpec {
 		return x.Tasks
 	}
 	return nil
+}
+
+func (x *SubmitWorkflowRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
 }
 
 type SubmitWorkflowResponse struct {
@@ -1777,11 +1786,12 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\apayload\x18\x02 \x01(\fR\apayload\x12\"\n" +
 	"\fdependencies\x18\x03 \x03(\rR\fdependencies\x12!\n" +
 	"\fmax_attempts\x18\x04 \x01(\rR\vmaxAttempts\x12(\n" +
-	"\x10max_result_bytes\x18\x05 \x01(\rR\x0emaxResultBytes\"q\n" +
+	"\x10max_result_bytes\x18\x05 \x01(\rR\x0emaxResultBytes\"\x83\x01\n" +
 	"\x15SubmitWorkflowRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\x04R\asession\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12,\n" +
-	"\x05tasks\x18\x03 \x03(\v2\x16.scheduler.v1.TaskSpecR\x05tasks\"4\n" +
+	"\x05tasks\x18\x03 \x03(\v2\x16.scheduler.v1.TaskSpecR\x05tasks\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\"4\n" +
 	"\x16SubmitWorkflowResponse\x12\x1a\n" +
 	"\bworkflow\x18\x01 \x01(\x04R\bworkflow\"_\n" +
 	"\x15CancelWorkflowRequest\x12\x18\n" +

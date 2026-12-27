@@ -2,6 +2,7 @@ package sim
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"time"
 
@@ -61,7 +62,7 @@ func (s *submitter) next(r *rand.Rand) *request {
 	case r.IntN(40) == 0:
 		return s.close()
 	case s.workflow == 0:
-		q := s.do(sched.SubmitWorkflow(randomTasks(r)), func(r sched.Result) {
+		q := s.do(randomSubmission(r), func(r sched.Result) {
 			if r.Status == sched.OK {
 				s.workflow = r.Workflow
 			}
@@ -92,6 +93,18 @@ func (s *submitter) next(r *rand.Rand) *request {
 			answered(err)
 		})
 	}}
+}
+
+// randomSubmission often uses a key that others use too, mostly for the same tasks.
+func randomSubmission(r *rand.Rand) []byte {
+	if r.IntN(3) > 0 {
+		return sched.SubmitWorkflow("", randomTasks(r))
+	}
+	key := r.Uint64N(3)
+	if r.IntN(4) > 0 {
+		r = rand.New(rand.NewPCG(key, 0))
+	}
+	return sched.SubmitWorkflow(fmt.Sprint("key ", key), randomTasks(r))
 }
 
 func randomTasks(r *rand.Rand) (tasks []sched.TaskSpec) {

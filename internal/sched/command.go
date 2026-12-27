@@ -1,6 +1,10 @@
 package sched
 
-import "fmt"
+import (
+	"bytes"
+	"fmt"
+	"slices"
+)
 
 type TaskSpec struct {
 	Type    string // The workers that run it claim this type.
@@ -9,6 +13,11 @@ type TaskSpec struct {
 	Dependencies   []int
 	MaxAttempts    int
 	MaxResultBytes int // also bounds the error message of a failed attempt
+}
+
+func (t TaskSpec) equal(other TaskSpec) bool {
+	return t.Type == other.Type && bytes.Equal(t.Payload, other.Payload) && slices.Equal(t.Dependencies, other.Dependencies) &&
+		t.MaxAttempts == other.MaxAttempts && t.MaxResultBytes == other.MaxResultBytes
 }
 
 type CommandKind byte
@@ -24,6 +33,7 @@ const (
 
 type Command struct {
 	Kind     CommandKind
+	Key      string     // of Submit
 	Tasks    []TaskSpec // of Submit
 	Workflow uint64     // of Cancel
 	Types    []string   // of Claim
@@ -33,8 +43,9 @@ type Command struct {
 	Timer    Timer      // of Fire
 }
 
-func SubmitWorkflow(tasks []TaskSpec) []byte {
-	return Command{Kind: Submit, Tasks: tasks}.encode()
+// SubmitWorkflow finds the workflow that already has the key, unless that is empty.
+func SubmitWorkflow(key string, tasks []TaskSpec) []byte {
+	return Command{Kind: Submit, Key: key, Tasks: tasks}.encode()
 }
 
 func CancelWorkflow(id uint64) []byte {
@@ -57,6 +68,7 @@ func (c Command) encode() []byte {
 	e.byte(byte(c.Kind))
 	switch c.Kind {
 	case Submit:
+		e.string(c.Key)
 		e.int(len(c.Tasks))
 		for _, t := range c.Tasks {
 			t.encodeSpec(&e)
@@ -90,6 +102,7 @@ func DecodeCommand(b []byte) (Command, error) {
 	c := Command{Kind: CommandKind(d.byte())}
 	switch c.Kind {
 	case Submit:
+		c.Key = d.string()
 		for range d.items() {
 			c.Tasks = append(c.Tasks, decodeTaskSpec(&d))
 		}
@@ -140,6 +153,7 @@ const (
 	NotRunning
 	StaleLease
 	OverCapacity
+	KeyTaken
 )
 
 type Result struct {

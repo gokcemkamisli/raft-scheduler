@@ -120,7 +120,7 @@ func submission(tasks ...sched.TaskSpec) []byte {
 	for i := range tasks {
 		tasks[i].Type, tasks[i].MaxAttempts, tasks[i].MaxResultBytes = "a", 1, 10
 	}
-	return sched.SubmitWorkflow(tasks)
+	return sched.SubmitWorkflow("", tasks)
 }
 
 func TestClaimWaitsForATask(t *testing.T) {
@@ -273,7 +273,7 @@ func TestExpiredLeaseGoesToAnotherWorker(t *testing.T) {
 	m := newMember(t, 1)
 	client, first, second := m.open(session.Client), m.open(session.Worker), m.open(session.Worker)
 	specs := []sched.TaskSpec{{Type: "a", MaxAttempts: 2}}
-	workflow := m.do(client, 1, sched.SubmitWorkflow(specs)).Workflow
+	workflow := m.do(client, 1, sched.SubmitWorkflow("", specs)).Workflow
 	old := m.claim(first, 1, "a").lease
 	settings := sched.DefaultSettings()
 	m.wait(settings.LeaseDuration)

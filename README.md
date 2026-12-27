@@ -100,6 +100,10 @@ id, err := s.Submit(ctx, []client.Task{
 w, err := c.Workflow(ctx, id)
 ```
 
+If the client may crash before it learns the ID, let it choose a key, such as the number of an
+order: `s.SubmitWithKey(ctx, "order 42", tasks)`. Repeated later, also by another process, this
+returns the same workflow. The key is free again when the workflow is deleted.
+
 A task fails if its result is longer than `MaxResultBytes`, which is 0 if you leave it out.
 
 A task can run more than once, because no scheduler can tell a dead worker from a slow one. A
@@ -182,12 +186,11 @@ like a conflict in the log (`24967e8`). But reviews found bugs that it was blind
 - One Raft group, and the state fits in memory. Finished workflows count until they are deleted,
   after 24 hours by default. When the state is full, new workflows are refused.
 - A payload or result has at most 16 KiB, and one attempt of a task at most an hour.
-- If a client crashes before it learns the outcome of a submission, a new one cannot find out
-  whether the workflow exists. There are no keys chosen by the client.
 - Clients and workers get a list of addresses and do not learn new ones.
 - `/ready` means that a member hears a leader, not that it has caught up.
 - A member stops when its disk returns damaged data, and an operator has to replace it. If a
   majority of the disks is lost, the state is lost.
+- All members must run the same version, and a new version may not read the data of an old one.
 - It has run in tests and on local Kubernetes, never in production.
 
 ## Development

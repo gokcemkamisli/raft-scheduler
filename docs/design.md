@@ -750,7 +750,7 @@ task:      Blocked -> Ready -> Leased -> Succeeded
 | Command | Effect |
 |---------|--------|
 | `OpenSession(kind)`, `CloseSession` | Creates or ends a session of a client or worker. |
-| `SubmitWorkflow` | Creates a workflow. Rejects anything over the limits. A task can depend only on tasks before it in the list, so a cycle cannot be written down. |
+| `SubmitWorkflow(key)` | Creates a workflow, or finds the one that has the key (section 7.4). Rejects anything over the limits. A task can depend only on tasks before it in the list, so a cycle cannot be written down. |
 | `CancelWorkflow` | Ends a running workflow, revokes its leases. |
 | `ClaimTask(types)` | Leases the oldest ready task of one of the types. Token = index of this entry. |
 | `RenewLease(token)` | If the lease is active, increments its `renewal`. |
@@ -782,6 +782,7 @@ carries a reference.
 | Dependencies of a task | 32 |
 | Attempts of a task | 1,000 |
 | Name of a task type; types in one claim | 100 bytes; 32 |
+| Key of a workflow | 100 bytes |
 | One command | 1 MiB |
 | **All workflows together** | 64 MiB |
 | Sessions: clients, worker slots | 5,000 and 5,000 |
@@ -964,12 +965,20 @@ executed, because session IDs are log indices and are not reused.
 
 If a client's session ends while the outcome of a command is unknown, the library
 returns `ErrOutcomeUnknown`. It does not send the command again in a new session,
-because that could submit a workflow twice. Only the worker library continues
+because that could submit a workflow twice, unless it has a key. Only the worker library continues
 automatically, for the reasons in section 7.3. Repeating `OpenSession` can leave an
 unused session behind, which expires.
 
 *Rejected: a random request ID with a time-limited table.* It is simpler for the
 client, but a retry after the limit looks like a new request and runs twice.
+
+**A key outlives the session.** A client that crashes forgets its session, and its successor
+cannot ask what became of the last submission. So a submission can carry a key, such as the
+number of an order. While a workflow with that key exists, a submission of the same tasks
+returns its ID, whatever its state, and one of other tasks is refused with `KeyTaken`, because
+it must be a mistake. The key is a field of the workflow and there is no table that could disagree
+with it. Both are deleted together, `Retention` after the end, and then the key is free again.
+Retention must therefore be longer than a client may need to come back.
 
 ### 7.5 Fencing outside resources
 
@@ -1048,8 +1057,8 @@ it is known to have ended nothing may be accepted from it. Workflow IDs and toke
 so the order must respect them too.
 
 An operation without an answer may have run, and others may have seen its effect. The recorder
-takes its result from the committed log and leaves it open until the end of the history. This only
-adds constraints. Without an effect it is left out.
+takes its result from the committed log and leaves it open until the next command of its session
+is answered (section 7.4). This only adds constraints. Without an effect it is left out.
 
 *Rejected: let the model guess what an open operation did.* The search grows with every guess.
 
@@ -1087,6 +1096,7 @@ that the patch names.
   |------|---------|
   | `InvalidArgument` | the request breaks a limit |
   | `NotFound` | no such workflow |
+  | `AlreadyExists` | the key belongs to a workflow with other tasks |
   | `FailedPrecondition` | the workflow or lease has ended, or a change does not fit the members |
   | `ResourceExhausted` | no room for the workflow or session |
   | `Aborted` | the session has ended or has run a later command |

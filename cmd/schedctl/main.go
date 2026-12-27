@@ -33,7 +33,7 @@ const usage = `Usage: schedctl [flags] command
   member remove <id>
   member replace <old id> <address>   remove, add and promote
   transfer                            let another member lead
-  submit <file>                       submit a workflow; - is stdin
+  submit <file> [<key>]               submit a workflow; - is stdin; a key makes it safe to repeat
   get <workflow>
   cancel <workflow>
 
@@ -70,8 +70,8 @@ func run(ctx context.Context, members, args []string) error {
 	if len(args) == 2 && args[0] == "bootstrap" {
 		return bootstrap(ctx, args[1])
 	}
-	if len(args) == 2 && slices.Contains([]string{"submit", "get", "cancel"}, args[0]) {
-		return workflow(ctx, members, args[0], args[1])
+	if len(args) == 2 && slices.Contains([]string{"submit", "get", "cancel"}, args[0]) || len(args) == 3 && args[0] == "submit" {
+		return workflow(ctx, members, args[0], args[1:])
 	}
 	cluster, err := rpc.Dial(members)
 	if err != nil {
@@ -304,14 +304,14 @@ type taskJSON struct {
 	MaxResultBytes int    `json:"max_result_bytes"` // 1024 if missing
 }
 
-func workflow(ctx context.Context, members []string, command, argument string) error {
+func workflow(ctx context.Context, members []string, command string, args []string) error {
 	c, err := client.New(members...)
 	if err != nil {
 		return err
 	}
 	defer c.Close() //nolint:errcheck // every answer has arrived
 	if command == "get" {
-		return withID(argument, func(id uint64) error { return show(ctx, c, id) })
+		return withID(args[0], func(id uint64) error { return show(ctx, c, id) })
 	}
 	s, err := c.OpenSession(ctx)
 	if err != nil {
@@ -319,13 +319,18 @@ func workflow(ctx context.Context, members []string, command, argument string) e
 	}
 	defer s.Close(ctx) //nolint:errcheck // otherwise it expires
 	if command == "cancel" {
-		return withID(argument, func(id uint64) error { return s.Cancel(ctx, id) })
+		return withID(args[0], func(id uint64) error { return s.Cancel(ctx, id) })
 	}
-	tasks, err := readTasks(argument)
+	tasks, err := readTasks(args[0])
 	if err != nil {
 		return err
 	}
-	id, err := s.Submit(ctx, tasks)
+	var id uint64
+	if len(args) == 2 {
+		id, err = s.SubmitWithKey(ctx, args[1], tasks)
+	} else {
+		id, err = s.Submit(ctx, tasks)
+	}
 	if err != nil {
 		return err
 	}
