@@ -378,10 +378,14 @@ func TestSchedctl(t *testing.T) {
 	old := fmt.Sprint(lost.status().GetId())
 	replacement := newMember(t)
 	c.schedctl(t, "member", "replace", old, replacement.address)
+	next := newMember(t).address
+	advice := fmt.Sprintf("member add %s, member promote ", next)
+	if out, err := c.trySchedctl("member", "replace", old, next); err == nil || !strings.Contains(out, advice) {
+		t.Errorf("replacing a member that is gone: %v\n%s\nwant the advice %q", err, out, advice)
+	}
 	for _, wrong := range [][]string{
 		{"member", "remove", old}, // It is gone.
 		{"member", "promote", "12345"},
-		{"member", "replace", "12345", newMember(t).address},
 		{"member", "replace", fmt.Sprint(leader.status().GetId()), replacement.address},             // It is a voter already.
 		{"-timeout", "2s", "member", "replace", fmt.Sprint(leader.status().GetId()), "127.0.0.1:1"}, // Nobody listens.
 	} {

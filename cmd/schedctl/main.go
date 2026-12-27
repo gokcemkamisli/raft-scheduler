@@ -244,6 +244,9 @@ func (o operator) replace(ctx context.Context, old uint64, address string) error
 	if err != nil {
 		return err
 	}
+	if find(l.GetMembers(), old) == nil {
+		return fmt.Errorf("no member has the ID %d; if it has been removed already, go on with: member add %s, member promote %d", old, address, next)
+	}
 	if m := find(l.GetMembers(), next); m != nil && !m.GetLearner() {
 		return fmt.Errorf("%s is a voter already, so the cluster would only lose a member", address)
 	}
