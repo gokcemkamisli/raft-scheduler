@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"unicode/utf8"
 
 	"google.golang.org/grpc"
@@ -128,6 +129,47 @@ func (c *Client) Workflow(ctx context.Context, id uint64) (Workflow, error) {
 		w.Tasks = append(w.Tasks, TaskStatus{Task: task, State: taskStates[t.GetState()], Attempts: int(t.GetAttempts()), Token: t.GetToken(), Result: t.GetResult()})
 	}
 	return w, nil
+}
+
+type Summary struct {
+	ID    uint64
+	Key   string // or empty
+	State WorkflowState
+}
+
+// Workflows lists those in one state, or all if it is empty, the newest first. It reads them in pages,
+// so it can miss a change that is made meanwhile. It stops after an error.
+func (c *Client) Workflows(ctx context.Context, state WorkflowState) iter.Seq2[Summary, error] {
+	return func(yield func(Summary, error) bool) {
+		request := &schedulerv1.ListWorkflowsRequest{}
+		for number, name := range workflowStates {
+			if name == state {
+				request.State = number
+			}
+		}
+		if state != "" && request.GetState() == 0 {
+			yield(Summary{}, fmt.Errorf("%w: no state is called %q", ErrInvalid, state))
+			return
+		}
+		for {
+			r, err := rpc.Call(ctx, c.cluster, rpc.RequestTime, func(ctx context.Context, m *grpc.ClientConn) (*schedulerv1.ListWorkflowsResponse, error) {
+				return schedulerv1.NewSchedulerServiceClient(m).ListWorkflows(ctx, request)
+			})
+			if err != nil {
+				yield(Summary{}, public(err))
+				return
+			}
+			if len(r.GetWorkflows()) == 0 {
+				return
+			}
+			for _, w := range r.GetWorkflows() {
+				if !yield(Summary{ID: w.GetWorkflow(), Key: w.GetKey(), State: workflowStates[w.GetState()]}, nil) {
+					return
+				}
+				request.Below = w.GetWorkflow()
+			}
+		}
+	}
 }
 
 // Session executes each command at most once, however often the library has to send it. It runs

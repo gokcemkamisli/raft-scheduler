@@ -316,6 +316,28 @@ func (s *Scheduler) Workflow(id uint64) (Workflow, bool) {
 	return Workflow{ID: w.ID, Key: w.Key, State: w.State, Tasks: slices.Clone(w.Tasks)}, true
 }
 
+type Summary struct {
+	ID    uint64
+	Key   string
+	State WorkflowState
+}
+
+const pageSize = 1000
+
+// List returns the newest workflows with an ID below a limit, but at most pageSize. State 0 means any.
+func (s *Scheduler) List(state WorkflowState, below uint64) (page []Summary) {
+	for _, id := range slices.Backward(slices.Sorted(maps.Keys(s.workflows))) {
+		w := s.workflows[id]
+		if id < below && (state == 0 || w.State == state) {
+			page = append(page, Summary{ID: id, Key: w.Key, State: w.State})
+		}
+		if len(page) == pageSize {
+			break
+		}
+	}
+	return page
+}
+
 func ValidateTypes(types []string) error {
 	if len(types) == 0 || len(types) > maxTypes {
 		return fmt.Errorf("%d task types, want 1 to %d", len(types), maxTypes)

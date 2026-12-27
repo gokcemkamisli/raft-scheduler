@@ -114,6 +114,17 @@ func (s *Service) Workflow(id uint64, done func(sched.Workflow, bool, error)) {
 	})
 }
 
+// List includes every command that was answered before the call. See sched.Scheduler.
+func (s *Service) List(state sched.WorkflowState, below uint64, done func([]sched.Summary, error)) {
+	s.replica.Read(func(err error) {
+		if err != nil {
+			done(nil, err)
+			return
+		}
+		done(s.scheduler.List(state, below), nil)
+	})
+}
+
 func (s *Service) EndTurn(now time.Duration) error {
 	// First, because now is too early for the timers that this turn arms after a slow sync.
 	s.proposeTimers(now)

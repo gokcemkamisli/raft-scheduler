@@ -104,6 +104,8 @@ If the client may crash before it learns the ID, let it choose a key, such as th
 order: `s.SubmitWithKey(ctx, "order 42", tasks)`. Repeated later, also by another process, this
 returns the same workflow. The key is free again when the workflow is deleted.
 
+`schedctl list failed` shows which workflows have failed, and `c.Workflows` does the same in Go.
+
 A task fails if its result is longer than `MaxResultBytes`, which is 0 if you leave it out.
 
 A task can run more than once, because no scheduler can tell a dead worker from a slow one. A

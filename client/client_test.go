@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,20 @@ func (c *cluster) SubmitWorkflow(context.Context, *schedulerv1.SubmitWorkflowReq
 
 func (c *cluster) GetWorkflow(context.Context, *schedulerv1.GetWorkflowRequest) (*schedulerv1.GetWorkflowResponse, error) {
 	return c.workflow, nil
+}
+
+// ListWorkflows has workflows 5 to 1 in pages of two.
+func (c *cluster) ListWorkflows(_ context.Context, r *schedulerv1.ListWorkflowsRequest) (*schedulerv1.ListWorkflowsResponse, error) {
+	c.requests++
+	last := uint64(5)
+	if r.GetBelow() != 0 {
+		last = r.GetBelow() - 1
+	}
+	response := &schedulerv1.ListWorkflowsResponse{}
+	for id := last; id > 0 && id+2 > last; id-- {
+		response.Workflows = append(response.Workflows, &schedulerv1.WorkflowSummary{Workflow: id, State: r.GetState()})
+	}
+	return response, c.refusal
 }
 
 func start(t *testing.T, c *cluster) *Client {
@@ -103,6 +118,39 @@ func TestLargeWorkflowCanBeRead(t *testing.T) {
 	}}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("the workflow (-want +got):\n%s", diff)
+	}
+}
+
+func TestListReadsEveryPage(t *testing.T) {
+	c := &cluster{}
+	api := start(t, c)
+	list := func(state WorkflowState, most int) (ids []uint64, err error) {
+		for w, err := range api.Workflows(t.Context(), state) {
+			if err != nil {
+				return ids, err
+			}
+			if w.State != state {
+				t.Errorf("workflow %d is %s, want %s", w.ID, w.State, state)
+			}
+			if ids = append(ids, w.ID); len(ids) == most {
+				break
+			}
+		}
+		return ids, nil
+	}
+	if ids, err := list(WorkflowFailed, 100); err != nil || !slices.Equal(ids, []uint64{5, 4, 3, 2, 1}) {
+		t.Errorf("listed %v, %v", ids, err)
+	}
+	c.requests = 0
+	if ids, err := list(WorkflowFailed, 2); err != nil || len(ids) != 2 || c.requests != 1 {
+		t.Errorf("listed %v, %v with %d requests, want two IDs with one", ids, err, c.requests)
+	}
+	if _, err := list("lost", 100); !errors.Is(err, ErrInvalid) {
+		t.Errorf("an unknown state: %v, want ErrInvalid", err)
+	}
+	c.refusal = status.Error(codes.InvalidArgument, "the reason")
+	if _, err := list(WorkflowFailed, 100); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a refusal: %v, want ErrInvalid", err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -219,6 +220,24 @@ func (a schedulerAPI) GetWorkflow(ctx context.Context, r *schedulerv1.GetWorkflo
 		response.Tasks = append(response.Tasks, &schedulerv1.Task{
 			Spec: spec, State: schedulerv1.TaskState(t.State), Attempts: uint32(t.Attempts), Token: t.Token, Result: t.Result,
 		})
+	}
+	return response, nil
+}
+
+func (a schedulerAPI) ListWorkflows(ctx context.Context, r *schedulerv1.ListWorkflowsRequest) (*schedulerv1.ListWorkflowsResponse, error) {
+	below := r.GetBelow()
+	if below == 0 {
+		below = math.MaxUint64
+	}
+	page, err := callMember(ctx, a.Server, 0, func(m *member, done func([]sched.Summary, error)) {
+		m.List(sched.WorkflowState(r.GetState()), below, done)
+	})
+	if err != nil {
+		return nil, err
+	}
+	response := &schedulerv1.ListWorkflowsResponse{}
+	for _, w := range page {
+		response.Workflows = append(response.Workflows, &schedulerv1.WorkflowSummary{Workflow: w.ID, Key: w.Key, State: schedulerv1.WorkflowState(w.State)})
 	}
 	return response, nil
 }

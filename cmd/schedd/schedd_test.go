@@ -368,6 +368,12 @@ func TestSchedctl(t *testing.T) {
 	if again := c.schedctl(t, "submit", file, "order 42"); again != id {
 		t.Errorf("the same key gives the workflows %s and %s", id, again)
 	}
+	if out := c.schedctl(t, "list", "running"); !strings.Contains(out, "order 42") || strings.Contains(out, "cancelled") {
+		t.Errorf("list running shows\n%s", out)
+	}
+	if out := c.schedctl(t, "list"); strings.Count(out, "\n") != 3 {
+		t.Errorf("list shows\n%s", out)
+	}
 
 	_, term := c.leader(t, 0)
 	c.schedctl(t, "transfer")

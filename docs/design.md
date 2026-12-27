@@ -1101,6 +1101,9 @@ that the patch names.
   | `ResourceExhausted` | no room for the workflow or session |
   | `Aborted` | the session has ended or has run a later command |
 
+- **Lists** come in pages of 1,000 workflows, because all of them would not fit into a message.
+  Each page is a linearizable read, but the pages together are not one: a workflow that changes
+  its state between two pages can be missing from a list of one state.
 - **Back pressure**: the requests that wait for an answer are bounded, by number and by
   bytes. Beyond that, they are refused before they are proposed. A request counts until its
   entry is applied or lost, also after its caller has gone, so this bounds the uncommitted

@@ -35,6 +35,7 @@ const usage = `Usage: schedctl [flags] command
   transfer                            let another member lead
   submit <file> [<key>]               submit a workflow; - is stdin; a key makes it safe to repeat
   get <workflow>
+  list [<state>]                      show the workflows, the newest first: running, succeeded, failed or cancelled
   cancel <workflow>
 
 A workflow is a JSON list of tasks. Dependencies are positions of earlier tasks:
@@ -72,6 +73,12 @@ func run(ctx context.Context, members, args []string) error {
 	}
 	if len(args) == 2 && slices.Contains([]string{"submit", "get", "cancel"}, args[0]) || len(args) == 3 && args[0] == "submit" {
 		return workflow(ctx, members, args[0], args[1:])
+	}
+	if len(args) == 1 && args[0] == "list" {
+		return list(ctx, members, "")
+	}
+	if len(args) == 2 && args[0] == "list" {
+		return list(ctx, members, client.WorkflowState(args[1]))
 	}
 	cluster, err := rpc.Dial(members)
 	if err != nil {
@@ -377,6 +384,22 @@ func show(ctx context.Context, c *client.Client, id uint64) error {
 	rows := []string{"TASK\tTYPE\tSTATE\tATTEMPTS\tTOKEN\tRESULT"}
 	for i, t := range workflow.Tasks {
 		rows = append(rows, fmt.Sprintf("%d\t%s\t%s\t%d\t%d\t%q", i, t.Type, t.State, t.Attempts, t.Token, t.Result))
+	}
+	return printTable(rows)
+}
+
+func list(ctx context.Context, members []string, state client.WorkflowState) error {
+	c, err := client.New(members...)
+	if err != nil {
+		return err
+	}
+	defer c.Close() //nolint:errcheck // every answer has arrived
+	rows := []string{"ID\tSTATE\tKEY"}
+	for w, err := range c.Workflows(ctx, state) {
+		if err != nil {
+			return err
+		}
+		rows = append(rows, fmt.Sprintf("%d\t%s\t%s", w.ID, w.State, w.Key))
 	}
 	return printTable(rows)
 }

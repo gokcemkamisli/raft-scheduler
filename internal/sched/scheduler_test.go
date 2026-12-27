@@ -3,6 +3,7 @@ package sched
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -285,6 +286,34 @@ func TestKeyBelongsToOneWorkflow(t *testing.T) {
 	l.want(TimerFired(Timer{Kind: RetentionOver, ID: id}), OK)
 	if next := l.want(submit, OK).Workflow; next == id {
 		t.Errorf("the key still finds workflow %d, which is gone", id)
+	}
+}
+
+func TestListShowsTheNewestFirst(t *testing.T) {
+	s := New(DefaultSettings())
+	var want []Summary
+	for id := uint64(pageSize + 2); id > 0; id-- {
+		want = append(want, Summary{ID: id, Key: fmt.Sprint(id), State: WorkflowRunning})
+	}
+	for _, w := range slices.Backward(want) {
+		s.Apply(w.ID, SubmitWorkflow(w.Key, []TaskSpec{spec("a")}))
+	}
+	want[1].State = WorkflowCancelled
+	s.Apply(pageSize+3, CancelWorkflow(want[1].ID))
+	for _, tt := range []struct {
+		name  string
+		state WorkflowState
+		below uint64
+		want  []Summary
+	}{
+		{"first page", 0, math.MaxUint64, want[:pageSize]},
+		{"last page", 0, want[pageSize-1].ID, want[pageSize:]},
+		{"cancelled", WorkflowCancelled, math.MaxUint64, want[1:2]},
+		{"failed", WorkflowFailed, math.MaxUint64, nil},
+	} {
+		if diff := cmp.Diff(tt.want, s.List(tt.state, tt.below)); diff != "" {
+			t.Errorf("%s (-want +got):\n%s", tt.name, diff)
+		}
 	}
 }
 

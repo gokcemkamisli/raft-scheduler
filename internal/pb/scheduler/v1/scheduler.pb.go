@@ -818,6 +818,165 @@ func (x *GetWorkflowResponse) GetTasks() []*Task {
 	return nil
 }
 
+type ListWorkflowsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unspecified means any.
+	State WorkflowState `protobuf:"varint,1,opt,name=state,proto3,enum=scheduler.v1.WorkflowState" json:"state,omitempty"`
+	// Only workflows with a lower ID. The last ID of a page leads to the next one, 0 to the first.
+	Below         uint64 `protobuf:"varint,2,opt,name=below,proto3" json:"below,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkflowsRequest) Reset() {
+	*x = ListWorkflowsRequest{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkflowsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkflowsRequest) ProtoMessage() {}
+
+func (x *ListWorkflowsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkflowsRequest.ProtoReflect.Descriptor instead.
+func (*ListWorkflowsRequest) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListWorkflowsRequest) GetState() WorkflowState {
+	if x != nil {
+		return x.State
+	}
+	return WorkflowState_WORKFLOW_STATE_UNSPECIFIED
+}
+
+func (x *ListWorkflowsRequest) GetBelow() uint64 {
+	if x != nil {
+		return x.Below
+	}
+	return 0
+}
+
+type WorkflowSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Workflow      uint64                 `protobuf:"varint,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	State         WorkflowState          `protobuf:"varint,3,opt,name=state,proto3,enum=scheduler.v1.WorkflowState" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowSummary) Reset() {
+	*x = WorkflowSummary{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowSummary) ProtoMessage() {}
+
+func (x *WorkflowSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowSummary.ProtoReflect.Descriptor instead.
+func (*WorkflowSummary) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *WorkflowSummary) GetWorkflow() uint64 {
+	if x != nil {
+		return x.Workflow
+	}
+	return 0
+}
+
+func (x *WorkflowSummary) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *WorkflowSummary) GetState() WorkflowState {
+	if x != nil {
+		return x.State
+	}
+	return WorkflowState_WORKFLOW_STATE_UNSPECIFIED
+}
+
+type ListWorkflowsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Empty after the last page.
+	Workflows     []*WorkflowSummary `protobuf:"bytes,1,rep,name=workflows,proto3" json:"workflows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkflowsResponse) Reset() {
+	*x = ListWorkflowsResponse{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkflowsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkflowsResponse) ProtoMessage() {}
+
+func (x *ListWorkflowsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkflowsResponse.ProtoReflect.Descriptor instead.
+func (*ListWorkflowsResponse) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListWorkflowsResponse) GetWorkflows() []*WorkflowSummary {
+	if x != nil {
+		return x.Workflows
+	}
+	return nil
+}
+
 type ClaimTaskRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       uint64                 `protobuf:"varint,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -829,7 +988,7 @@ type ClaimTaskRequest struct {
 
 func (x *ClaimTaskRequest) Reset() {
 	*x = ClaimTaskRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[12]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -841,7 +1000,7 @@ func (x *ClaimTaskRequest) String() string {
 func (*ClaimTaskRequest) ProtoMessage() {}
 
 func (x *ClaimTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[12]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -854,7 +1013,7 @@ func (x *ClaimTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimTaskRequest.ProtoReflect.Descriptor instead.
 func (*ClaimTaskRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{12}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ClaimTaskRequest) GetSession() uint64 {
@@ -895,7 +1054,7 @@ type ClaimTaskResponse struct {
 
 func (x *ClaimTaskResponse) Reset() {
 	*x = ClaimTaskResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[13]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -907,7 +1066,7 @@ func (x *ClaimTaskResponse) String() string {
 func (*ClaimTaskResponse) ProtoMessage() {}
 
 func (x *ClaimTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[13]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -920,7 +1079,7 @@ func (x *ClaimTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimTaskResponse.ProtoReflect.Descriptor instead.
 func (*ClaimTaskResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{13}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ClaimTaskResponse) GetWorkflow() uint64 {
@@ -990,7 +1149,7 @@ type RenewLeaseRequest struct {
 
 func (x *RenewLeaseRequest) Reset() {
 	*x = RenewLeaseRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1002,7 +1161,7 @@ func (x *RenewLeaseRequest) String() string {
 func (*RenewLeaseRequest) ProtoMessage() {}
 
 func (x *RenewLeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1015,7 +1174,7 @@ func (x *RenewLeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewLeaseRequest.ProtoReflect.Descriptor instead.
 func (*RenewLeaseRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{14}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RenewLeaseRequest) GetSession() uint64 {
@@ -1047,7 +1206,7 @@ type RenewLeaseResponse struct {
 
 func (x *RenewLeaseResponse) Reset() {
 	*x = RenewLeaseResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1059,7 +1218,7 @@ func (x *RenewLeaseResponse) String() string {
 func (*RenewLeaseResponse) ProtoMessage() {}
 
 func (x *RenewLeaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1072,7 +1231,7 @@ func (x *RenewLeaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewLeaseResponse.ProtoReflect.Descriptor instead.
 func (*RenewLeaseResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{15}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{18}
 }
 
 type CompleteTaskRequest struct {
@@ -1089,7 +1248,7 @@ type CompleteTaskRequest struct {
 
 func (x *CompleteTaskRequest) Reset() {
 	*x = CompleteTaskRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1260,7 @@ func (x *CompleteTaskRequest) String() string {
 func (*CompleteTaskRequest) ProtoMessage() {}
 
 func (x *CompleteTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1273,7 @@ func (x *CompleteTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteTaskRequest.ProtoReflect.Descriptor instead.
 func (*CompleteTaskRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{16}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CompleteTaskRequest) GetSession() uint64 {
@@ -1160,7 +1319,7 @@ type CompleteTaskResponse struct {
 
 func (x *CompleteTaskResponse) Reset() {
 	*x = CompleteTaskResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1172,7 +1331,7 @@ func (x *CompleteTaskResponse) String() string {
 func (*CompleteTaskResponse) ProtoMessage() {}
 
 func (x *CompleteTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1185,7 +1344,7 @@ func (x *CompleteTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteTaskResponse.ProtoReflect.Descriptor instead.
 func (*CompleteTaskResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{17}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{20}
 }
 
 type GetMemberRequest struct {
@@ -1196,7 +1355,7 @@ type GetMemberRequest struct {
 
 func (x *GetMemberRequest) Reset() {
 	*x = GetMemberRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1208,7 +1367,7 @@ func (x *GetMemberRequest) String() string {
 func (*GetMemberRequest) ProtoMessage() {}
 
 func (x *GetMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1221,7 +1380,7 @@ func (x *GetMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMemberRequest.ProtoReflect.Descriptor instead.
 func (*GetMemberRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{18}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{21}
 }
 
 type Member struct {
@@ -1235,7 +1394,7 @@ type Member struct {
 
 func (x *Member) Reset() {
 	*x = Member{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1247,7 +1406,7 @@ func (x *Member) String() string {
 func (*Member) ProtoMessage() {}
 
 func (x *Member) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1260,7 +1419,7 @@ func (x *Member) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Member.ProtoReflect.Descriptor instead.
 func (*Member) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{19}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Member) GetId() uint64 {
@@ -1300,7 +1459,7 @@ type GetMemberResponse struct {
 
 func (x *GetMemberResponse) Reset() {
 	*x = GetMemberResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1312,7 +1471,7 @@ func (x *GetMemberResponse) String() string {
 func (*GetMemberResponse) ProtoMessage() {}
 
 func (x *GetMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1325,7 +1484,7 @@ func (x *GetMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMemberResponse.ProtoReflect.Descriptor instead.
 func (*GetMemberResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{20}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetMemberResponse) GetId() uint64 {
@@ -1385,7 +1544,7 @@ type BootstrapRequest struct {
 
 func (x *BootstrapRequest) Reset() {
 	*x = BootstrapRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1397,7 +1556,7 @@ func (x *BootstrapRequest) String() string {
 func (*BootstrapRequest) ProtoMessage() {}
 
 func (x *BootstrapRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1410,7 +1569,7 @@ func (x *BootstrapRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BootstrapRequest.ProtoReflect.Descriptor instead.
 func (*BootstrapRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{21}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{24}
 }
 
 type BootstrapResponse struct {
@@ -1421,7 +1580,7 @@ type BootstrapResponse struct {
 
 func (x *BootstrapResponse) Reset() {
 	*x = BootstrapResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1433,7 +1592,7 @@ func (x *BootstrapResponse) String() string {
 func (*BootstrapResponse) ProtoMessage() {}
 
 func (x *BootstrapResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1446,7 +1605,7 @@ func (x *BootstrapResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BootstrapResponse.ProtoReflect.Descriptor instead.
 func (*BootstrapResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{22}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{25}
 }
 
 type AddMemberRequest struct {
@@ -1459,7 +1618,7 @@ type AddMemberRequest struct {
 
 func (x *AddMemberRequest) Reset() {
 	*x = AddMemberRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +1630,7 @@ func (x *AddMemberRequest) String() string {
 func (*AddMemberRequest) ProtoMessage() {}
 
 func (x *AddMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +1643,7 @@ func (x *AddMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddMemberRequest.ProtoReflect.Descriptor instead.
 func (*AddMemberRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{23}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *AddMemberRequest) GetId() uint64 {
@@ -1509,7 +1668,7 @@ type AddMemberResponse struct {
 
 func (x *AddMemberResponse) Reset() {
 	*x = AddMemberResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1521,7 +1680,7 @@ func (x *AddMemberResponse) String() string {
 func (*AddMemberResponse) ProtoMessage() {}
 
 func (x *AddMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1534,7 +1693,7 @@ func (x *AddMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddMemberResponse.ProtoReflect.Descriptor instead.
 func (*AddMemberResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{24}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{27}
 }
 
 type PromoteMemberRequest struct {
@@ -1546,7 +1705,7 @@ type PromoteMemberRequest struct {
 
 func (x *PromoteMemberRequest) Reset() {
 	*x = PromoteMemberRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1558,7 +1717,7 @@ func (x *PromoteMemberRequest) String() string {
 func (*PromoteMemberRequest) ProtoMessage() {}
 
 func (x *PromoteMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1571,7 +1730,7 @@ func (x *PromoteMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteMemberRequest.ProtoReflect.Descriptor instead.
 func (*PromoteMemberRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{25}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *PromoteMemberRequest) GetId() uint64 {
@@ -1589,7 +1748,7 @@ type PromoteMemberResponse struct {
 
 func (x *PromoteMemberResponse) Reset() {
 	*x = PromoteMemberResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1601,7 +1760,7 @@ func (x *PromoteMemberResponse) String() string {
 func (*PromoteMemberResponse) ProtoMessage() {}
 
 func (x *PromoteMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1614,7 +1773,7 @@ func (x *PromoteMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteMemberResponse.ProtoReflect.Descriptor instead.
 func (*PromoteMemberResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{26}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{29}
 }
 
 type RemoveMemberRequest struct {
@@ -1626,7 +1785,7 @@ type RemoveMemberRequest struct {
 
 func (x *RemoveMemberRequest) Reset() {
 	*x = RemoveMemberRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1638,7 +1797,7 @@ func (x *RemoveMemberRequest) String() string {
 func (*RemoveMemberRequest) ProtoMessage() {}
 
 func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1651,7 +1810,7 @@ func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberRequest.ProtoReflect.Descriptor instead.
 func (*RemoveMemberRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{27}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RemoveMemberRequest) GetId() uint64 {
@@ -1669,7 +1828,7 @@ type RemoveMemberResponse struct {
 
 func (x *RemoveMemberResponse) Reset() {
 	*x = RemoveMemberResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1681,7 +1840,7 @@ func (x *RemoveMemberResponse) String() string {
 func (*RemoveMemberResponse) ProtoMessage() {}
 
 func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1694,7 +1853,7 @@ func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberResponse.ProtoReflect.Descriptor instead.
 func (*RemoveMemberResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{28}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{31}
 }
 
 type TransferLeadershipRequest struct {
@@ -1705,7 +1864,7 @@ type TransferLeadershipRequest struct {
 
 func (x *TransferLeadershipRequest) Reset() {
 	*x = TransferLeadershipRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1717,7 +1876,7 @@ func (x *TransferLeadershipRequest) String() string {
 func (*TransferLeadershipRequest) ProtoMessage() {}
 
 func (x *TransferLeadershipRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1730,7 +1889,7 @@ func (x *TransferLeadershipRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferLeadershipRequest.ProtoReflect.Descriptor instead.
 func (*TransferLeadershipRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{29}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{32}
 }
 
 type TransferLeadershipResponse struct {
@@ -1741,7 +1900,7 @@ type TransferLeadershipResponse struct {
 
 func (x *TransferLeadershipResponse) Reset() {
 	*x = TransferLeadershipResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1753,7 +1912,7 @@ func (x *TransferLeadershipResponse) String() string {
 func (*TransferLeadershipResponse) ProtoMessage() {}
 
 func (x *TransferLeadershipResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1766,7 +1925,7 @@ func (x *TransferLeadershipResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferLeadershipResponse.ProtoReflect.Descriptor instead.
 func (*TransferLeadershipResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{30}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{33}
 }
 
 var File_scheduler_v1_scheduler_proto protoreflect.FileDescriptor
@@ -1809,7 +1968,16 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x06result\x18\x05 \x01(\fR\x06result\"r\n" +
 	"\x13GetWorkflowResponse\x121\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1b.scheduler.v1.WorkflowStateR\x05state\x12(\n" +
-	"\x05tasks\x18\x02 \x03(\v2\x12.scheduler.v1.TaskR\x05tasks\"T\n" +
+	"\x05tasks\x18\x02 \x03(\v2\x12.scheduler.v1.TaskR\x05tasks\"_\n" +
+	"\x14ListWorkflowsRequest\x121\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1b.scheduler.v1.WorkflowStateR\x05state\x12\x14\n" +
+	"\x05below\x18\x02 \x01(\x04R\x05below\"r\n" +
+	"\x0fWorkflowSummary\x12\x1a\n" +
+	"\bworkflow\x18\x01 \x01(\x04R\bworkflow\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x121\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x1b.scheduler.v1.WorkflowStateR\x05state\"T\n" +
+	"\x15ListWorkflowsResponse\x12;\n" +
+	"\tworkflows\x18\x01 \x03(\v2\x1d.scheduler.v1.WorkflowSummaryR\tworkflows\"T\n" +
 	"\x10ClaimTaskRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\x04R\asession\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x14\n" +
@@ -1880,13 +2048,14 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x12TASK_STATE_BACKOFF\x10\x04\x12\x18\n" +
 	"\x14TASK_STATE_SUCCEEDED\x10\x05\x12\x15\n" +
 	"\x11TASK_STATE_FAILED\x10\x06\x12\x18\n" +
-	"\x14TASK_STATE_CANCELLED\x10\a2\xc1\x05\n" +
+	"\x14TASK_STATE_CANCELLED\x10\a2\x9b\x06\n" +
 	"\x10SchedulerService\x12R\n" +
 	"\vOpenSession\x12 .scheduler.v1.OpenSessionRequest\x1a!.scheduler.v1.OpenSessionResponse\x12U\n" +
 	"\fCloseSession\x12!.scheduler.v1.CloseSessionRequest\x1a\".scheduler.v1.CloseSessionResponse\x12[\n" +
 	"\x0eSubmitWorkflow\x12#.scheduler.v1.SubmitWorkflowRequest\x1a$.scheduler.v1.SubmitWorkflowResponse\x12[\n" +
 	"\x0eCancelWorkflow\x12#.scheduler.v1.CancelWorkflowRequest\x1a$.scheduler.v1.CancelWorkflowResponse\x12R\n" +
-	"\vGetWorkflow\x12 .scheduler.v1.GetWorkflowRequest\x1a!.scheduler.v1.GetWorkflowResponse\x12L\n" +
+	"\vGetWorkflow\x12 .scheduler.v1.GetWorkflowRequest\x1a!.scheduler.v1.GetWorkflowResponse\x12X\n" +
+	"\rListWorkflows\x12\".scheduler.v1.ListWorkflowsRequest\x1a#.scheduler.v1.ListWorkflowsResponse\x12L\n" +
 	"\tClaimTask\x12\x1e.scheduler.v1.ClaimTaskRequest\x1a\x1f.scheduler.v1.ClaimTaskResponse\x12O\n" +
 	"\n" +
 	"RenewLease\x12\x1f.scheduler.v1.RenewLeaseRequest\x1a .scheduler.v1.RenewLeaseResponse\x12U\n" +
@@ -1912,7 +2081,7 @@ func file_scheduler_v1_scheduler_proto_rawDescGZIP() []byte {
 }
 
 var file_scheduler_v1_scheduler_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(Owner)(0),                         // 0: scheduler.v1.Owner
 	(WorkflowState)(0),                 // 1: scheduler.v1.WorkflowState
@@ -1929,26 +2098,29 @@ var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(*GetWorkflowRequest)(nil),         // 12: scheduler.v1.GetWorkflowRequest
 	(*Task)(nil),                       // 13: scheduler.v1.Task
 	(*GetWorkflowResponse)(nil),        // 14: scheduler.v1.GetWorkflowResponse
-	(*ClaimTaskRequest)(nil),           // 15: scheduler.v1.ClaimTaskRequest
-	(*ClaimTaskResponse)(nil),          // 16: scheduler.v1.ClaimTaskResponse
-	(*RenewLeaseRequest)(nil),          // 17: scheduler.v1.RenewLeaseRequest
-	(*RenewLeaseResponse)(nil),         // 18: scheduler.v1.RenewLeaseResponse
-	(*CompleteTaskRequest)(nil),        // 19: scheduler.v1.CompleteTaskRequest
-	(*CompleteTaskResponse)(nil),       // 20: scheduler.v1.CompleteTaskResponse
-	(*GetMemberRequest)(nil),           // 21: scheduler.v1.GetMemberRequest
-	(*Member)(nil),                     // 22: scheduler.v1.Member
-	(*GetMemberResponse)(nil),          // 23: scheduler.v1.GetMemberResponse
-	(*BootstrapRequest)(nil),           // 24: scheduler.v1.BootstrapRequest
-	(*BootstrapResponse)(nil),          // 25: scheduler.v1.BootstrapResponse
-	(*AddMemberRequest)(nil),           // 26: scheduler.v1.AddMemberRequest
-	(*AddMemberResponse)(nil),          // 27: scheduler.v1.AddMemberResponse
-	(*PromoteMemberRequest)(nil),       // 28: scheduler.v1.PromoteMemberRequest
-	(*PromoteMemberResponse)(nil),      // 29: scheduler.v1.PromoteMemberResponse
-	(*RemoveMemberRequest)(nil),        // 30: scheduler.v1.RemoveMemberRequest
-	(*RemoveMemberResponse)(nil),       // 31: scheduler.v1.RemoveMemberResponse
-	(*TransferLeadershipRequest)(nil),  // 32: scheduler.v1.TransferLeadershipRequest
-	(*TransferLeadershipResponse)(nil), // 33: scheduler.v1.TransferLeadershipResponse
-	(*durationpb.Duration)(nil),        // 34: google.protobuf.Duration
+	(*ListWorkflowsRequest)(nil),       // 15: scheduler.v1.ListWorkflowsRequest
+	(*WorkflowSummary)(nil),            // 16: scheduler.v1.WorkflowSummary
+	(*ListWorkflowsResponse)(nil),      // 17: scheduler.v1.ListWorkflowsResponse
+	(*ClaimTaskRequest)(nil),           // 18: scheduler.v1.ClaimTaskRequest
+	(*ClaimTaskResponse)(nil),          // 19: scheduler.v1.ClaimTaskResponse
+	(*RenewLeaseRequest)(nil),          // 20: scheduler.v1.RenewLeaseRequest
+	(*RenewLeaseResponse)(nil),         // 21: scheduler.v1.RenewLeaseResponse
+	(*CompleteTaskRequest)(nil),        // 22: scheduler.v1.CompleteTaskRequest
+	(*CompleteTaskResponse)(nil),       // 23: scheduler.v1.CompleteTaskResponse
+	(*GetMemberRequest)(nil),           // 24: scheduler.v1.GetMemberRequest
+	(*Member)(nil),                     // 25: scheduler.v1.Member
+	(*GetMemberResponse)(nil),          // 26: scheduler.v1.GetMemberResponse
+	(*BootstrapRequest)(nil),           // 27: scheduler.v1.BootstrapRequest
+	(*BootstrapResponse)(nil),          // 28: scheduler.v1.BootstrapResponse
+	(*AddMemberRequest)(nil),           // 29: scheduler.v1.AddMemberRequest
+	(*AddMemberResponse)(nil),          // 30: scheduler.v1.AddMemberResponse
+	(*PromoteMemberRequest)(nil),       // 31: scheduler.v1.PromoteMemberRequest
+	(*PromoteMemberResponse)(nil),      // 32: scheduler.v1.PromoteMemberResponse
+	(*RemoveMemberRequest)(nil),        // 33: scheduler.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),       // 34: scheduler.v1.RemoveMemberResponse
+	(*TransferLeadershipRequest)(nil),  // 35: scheduler.v1.TransferLeadershipRequest
+	(*TransferLeadershipResponse)(nil), // 36: scheduler.v1.TransferLeadershipResponse
+	(*durationpb.Duration)(nil),        // 37: google.protobuf.Duration
 }
 var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	0,  // 0: scheduler.v1.OpenSessionRequest.owner:type_name -> scheduler.v1.Owner
@@ -1957,41 +2129,46 @@ var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	2,  // 3: scheduler.v1.Task.state:type_name -> scheduler.v1.TaskState
 	1,  // 4: scheduler.v1.GetWorkflowResponse.state:type_name -> scheduler.v1.WorkflowState
 	13, // 5: scheduler.v1.GetWorkflowResponse.tasks:type_name -> scheduler.v1.Task
-	34, // 6: scheduler.v1.ClaimTaskResponse.lease_duration:type_name -> google.protobuf.Duration
-	22, // 7: scheduler.v1.GetMemberResponse.members:type_name -> scheduler.v1.Member
-	3,  // 8: scheduler.v1.SchedulerService.OpenSession:input_type -> scheduler.v1.OpenSessionRequest
-	5,  // 9: scheduler.v1.SchedulerService.CloseSession:input_type -> scheduler.v1.CloseSessionRequest
-	8,  // 10: scheduler.v1.SchedulerService.SubmitWorkflow:input_type -> scheduler.v1.SubmitWorkflowRequest
-	10, // 11: scheduler.v1.SchedulerService.CancelWorkflow:input_type -> scheduler.v1.CancelWorkflowRequest
-	12, // 12: scheduler.v1.SchedulerService.GetWorkflow:input_type -> scheduler.v1.GetWorkflowRequest
-	15, // 13: scheduler.v1.SchedulerService.ClaimTask:input_type -> scheduler.v1.ClaimTaskRequest
-	17, // 14: scheduler.v1.SchedulerService.RenewLease:input_type -> scheduler.v1.RenewLeaseRequest
-	19, // 15: scheduler.v1.SchedulerService.CompleteTask:input_type -> scheduler.v1.CompleteTaskRequest
-	21, // 16: scheduler.v1.OperatorService.GetMember:input_type -> scheduler.v1.GetMemberRequest
-	24, // 17: scheduler.v1.OperatorService.Bootstrap:input_type -> scheduler.v1.BootstrapRequest
-	26, // 18: scheduler.v1.OperatorService.AddMember:input_type -> scheduler.v1.AddMemberRequest
-	28, // 19: scheduler.v1.OperatorService.PromoteMember:input_type -> scheduler.v1.PromoteMemberRequest
-	30, // 20: scheduler.v1.OperatorService.RemoveMember:input_type -> scheduler.v1.RemoveMemberRequest
-	32, // 21: scheduler.v1.OperatorService.TransferLeadership:input_type -> scheduler.v1.TransferLeadershipRequest
-	4,  // 22: scheduler.v1.SchedulerService.OpenSession:output_type -> scheduler.v1.OpenSessionResponse
-	6,  // 23: scheduler.v1.SchedulerService.CloseSession:output_type -> scheduler.v1.CloseSessionResponse
-	9,  // 24: scheduler.v1.SchedulerService.SubmitWorkflow:output_type -> scheduler.v1.SubmitWorkflowResponse
-	11, // 25: scheduler.v1.SchedulerService.CancelWorkflow:output_type -> scheduler.v1.CancelWorkflowResponse
-	14, // 26: scheduler.v1.SchedulerService.GetWorkflow:output_type -> scheduler.v1.GetWorkflowResponse
-	16, // 27: scheduler.v1.SchedulerService.ClaimTask:output_type -> scheduler.v1.ClaimTaskResponse
-	18, // 28: scheduler.v1.SchedulerService.RenewLease:output_type -> scheduler.v1.RenewLeaseResponse
-	20, // 29: scheduler.v1.SchedulerService.CompleteTask:output_type -> scheduler.v1.CompleteTaskResponse
-	23, // 30: scheduler.v1.OperatorService.GetMember:output_type -> scheduler.v1.GetMemberResponse
-	25, // 31: scheduler.v1.OperatorService.Bootstrap:output_type -> scheduler.v1.BootstrapResponse
-	27, // 32: scheduler.v1.OperatorService.AddMember:output_type -> scheduler.v1.AddMemberResponse
-	29, // 33: scheduler.v1.OperatorService.PromoteMember:output_type -> scheduler.v1.PromoteMemberResponse
-	31, // 34: scheduler.v1.OperatorService.RemoveMember:output_type -> scheduler.v1.RemoveMemberResponse
-	33, // 35: scheduler.v1.OperatorService.TransferLeadership:output_type -> scheduler.v1.TransferLeadershipResponse
-	22, // [22:36] is the sub-list for method output_type
-	8,  // [8:22] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	1,  // 6: scheduler.v1.ListWorkflowsRequest.state:type_name -> scheduler.v1.WorkflowState
+	1,  // 7: scheduler.v1.WorkflowSummary.state:type_name -> scheduler.v1.WorkflowState
+	16, // 8: scheduler.v1.ListWorkflowsResponse.workflows:type_name -> scheduler.v1.WorkflowSummary
+	37, // 9: scheduler.v1.ClaimTaskResponse.lease_duration:type_name -> google.protobuf.Duration
+	25, // 10: scheduler.v1.GetMemberResponse.members:type_name -> scheduler.v1.Member
+	3,  // 11: scheduler.v1.SchedulerService.OpenSession:input_type -> scheduler.v1.OpenSessionRequest
+	5,  // 12: scheduler.v1.SchedulerService.CloseSession:input_type -> scheduler.v1.CloseSessionRequest
+	8,  // 13: scheduler.v1.SchedulerService.SubmitWorkflow:input_type -> scheduler.v1.SubmitWorkflowRequest
+	10, // 14: scheduler.v1.SchedulerService.CancelWorkflow:input_type -> scheduler.v1.CancelWorkflowRequest
+	12, // 15: scheduler.v1.SchedulerService.GetWorkflow:input_type -> scheduler.v1.GetWorkflowRequest
+	15, // 16: scheduler.v1.SchedulerService.ListWorkflows:input_type -> scheduler.v1.ListWorkflowsRequest
+	18, // 17: scheduler.v1.SchedulerService.ClaimTask:input_type -> scheduler.v1.ClaimTaskRequest
+	20, // 18: scheduler.v1.SchedulerService.RenewLease:input_type -> scheduler.v1.RenewLeaseRequest
+	22, // 19: scheduler.v1.SchedulerService.CompleteTask:input_type -> scheduler.v1.CompleteTaskRequest
+	24, // 20: scheduler.v1.OperatorService.GetMember:input_type -> scheduler.v1.GetMemberRequest
+	27, // 21: scheduler.v1.OperatorService.Bootstrap:input_type -> scheduler.v1.BootstrapRequest
+	29, // 22: scheduler.v1.OperatorService.AddMember:input_type -> scheduler.v1.AddMemberRequest
+	31, // 23: scheduler.v1.OperatorService.PromoteMember:input_type -> scheduler.v1.PromoteMemberRequest
+	33, // 24: scheduler.v1.OperatorService.RemoveMember:input_type -> scheduler.v1.RemoveMemberRequest
+	35, // 25: scheduler.v1.OperatorService.TransferLeadership:input_type -> scheduler.v1.TransferLeadershipRequest
+	4,  // 26: scheduler.v1.SchedulerService.OpenSession:output_type -> scheduler.v1.OpenSessionResponse
+	6,  // 27: scheduler.v1.SchedulerService.CloseSession:output_type -> scheduler.v1.CloseSessionResponse
+	9,  // 28: scheduler.v1.SchedulerService.SubmitWorkflow:output_type -> scheduler.v1.SubmitWorkflowResponse
+	11, // 29: scheduler.v1.SchedulerService.CancelWorkflow:output_type -> scheduler.v1.CancelWorkflowResponse
+	14, // 30: scheduler.v1.SchedulerService.GetWorkflow:output_type -> scheduler.v1.GetWorkflowResponse
+	17, // 31: scheduler.v1.SchedulerService.ListWorkflows:output_type -> scheduler.v1.ListWorkflowsResponse
+	19, // 32: scheduler.v1.SchedulerService.ClaimTask:output_type -> scheduler.v1.ClaimTaskResponse
+	21, // 33: scheduler.v1.SchedulerService.RenewLease:output_type -> scheduler.v1.RenewLeaseResponse
+	23, // 34: scheduler.v1.SchedulerService.CompleteTask:output_type -> scheduler.v1.CompleteTaskResponse
+	26, // 35: scheduler.v1.OperatorService.GetMember:output_type -> scheduler.v1.GetMemberResponse
+	28, // 36: scheduler.v1.OperatorService.Bootstrap:output_type -> scheduler.v1.BootstrapResponse
+	30, // 37: scheduler.v1.OperatorService.AddMember:output_type -> scheduler.v1.AddMemberResponse
+	32, // 38: scheduler.v1.OperatorService.PromoteMember:output_type -> scheduler.v1.PromoteMemberResponse
+	34, // 39: scheduler.v1.OperatorService.RemoveMember:output_type -> scheduler.v1.RemoveMemberResponse
+	36, // 40: scheduler.v1.OperatorService.TransferLeadership:output_type -> scheduler.v1.TransferLeadershipResponse
+	26, // [26:41] is the sub-list for method output_type
+	11, // [11:26] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_scheduler_v1_scheduler_proto_init() }
@@ -2005,7 +2182,7 @@ func file_scheduler_v1_scheduler_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_scheduler_v1_scheduler_proto_rawDesc), len(file_scheduler_v1_scheduler_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   31,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

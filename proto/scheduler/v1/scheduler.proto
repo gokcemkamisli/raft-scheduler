@@ -14,6 +14,8 @@ service SchedulerService {
   rpc SubmitWorkflow(SubmitWorkflowRequest) returns (SubmitWorkflowResponse);
   rpc CancelWorkflow(CancelWorkflowRequest) returns (CancelWorkflowResponse);
   rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse);
+  // Returns the newest ones, as many as fit into a page.
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
   // Waits for a task for a while.
   rpc ClaimTask(ClaimTaskRequest) returns (ClaimTaskResponse);
   rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);
@@ -115,6 +117,24 @@ message Task {
 message GetWorkflowResponse {
   WorkflowState state = 1;
   repeated Task tasks = 2;
+}
+
+message ListWorkflowsRequest {
+  // Unspecified means any.
+  WorkflowState state = 1;
+  // Only workflows with a lower ID. The last ID of a page leads to the next one, 0 to the first.
+  uint64 below = 2;
+}
+
+message WorkflowSummary {
+  uint64 workflow = 1;
+  string key = 2;
+  WorkflowState state = 3;
+}
+
+message ListWorkflowsResponse {
+  // Empty after the last page.
+  repeated WorkflowSummary workflows = 1;
 }
 
 message ClaimTaskRequest {
