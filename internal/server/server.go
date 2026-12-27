@@ -67,6 +67,7 @@ type Server struct {
 
 	// Only for the loop:
 	member   *member // nil if it belongs to no cluster
+	leading  bool    // after the last turn
 	turns    int
 	turnTime time.Duration
 }
@@ -264,7 +265,6 @@ func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
 	if s.member == nil {
 		return nil
 	}
-	before := s.member.raft.Status()
 	for _, m := range s.member.raft.Configuration().Members {
 		s.member.transport.learn(m.ID, m.Address)
 	}
@@ -274,8 +274,9 @@ func (s *Server) turn(done <-chan struct{}, tick <-chan time.Time) error {
 	}
 	s.turns++
 	s.turnTime += s.now() - begun
-	if after := s.member.raft.Status(); after.Role != before.Role && (after.Role == raft.Leader || before.Role == raft.Leader) {
-		s.Log.Info("role changed", "role", after.Role, "term", after.CurrentTerm, "commit", after.CommitIndex)
+	if st := s.member.raft.Status(); s.leading != (st.Role == raft.Leader) {
+		s.leading = !s.leading
+		s.Log.Info("role changed", "role", st.Role, "term", st.CurrentTerm, "commit", st.CommitIndex)
 	}
 	return nil
 }

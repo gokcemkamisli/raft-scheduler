@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,6 +180,20 @@ func TestStoppedLeaderHandsOver(t *testing.T) {
 	leader.restart(t)
 	want := next.applied()
 	eventually(t, "the old leader to catch up", func() bool { return leader.applied() >= want })
+}
+
+// A message deposes the leader before the end of the turn that handles it.
+func TestLossOfLeadershipIsLogged(t *testing.T) {
+	var log bytes.Buffer // Only the loop may touch it.
+	p, _ := newLeader(t, func(c *Config) { c.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+	me := p.identity.Member
+	inLoop(p, func() bool {
+		p.member.replica.Receive(p.now(), raft.Message{From: me + 1, To: me, Term: 99, Body: raft.StaleTerm{}})
+		return true
+	})
+	if got := inLoop(p, log.String); !strings.Contains(got, "role=follower") {
+		t.Errorf("the log does not mention it:\n%s", got)
+	}
 }
 
 func TestDirectoryIsLocked(t *testing.T) {
