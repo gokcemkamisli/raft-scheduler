@@ -216,7 +216,6 @@ func TestLeaderWithoutQuorumStepsDown(t *testing.T) {
 	}
 }
 
-// Figure 8: an entry of an earlier term on a majority may still be overwritten.
 func TestReplyOfAnOldTermCountsForNothing(t *testing.T) {
 	r := newMember(1, 3, HardState{CurrentTerm: 1}, command(2, 1, "a"))
 	r.Tick(longSilence)
@@ -272,6 +271,7 @@ func TestHeartbeatResumesSendingAfterLoss(t *testing.T) {
 	}
 }
 
+// Figure 8: an entry of an earlier term on a majority may still be overwritten.
 func TestOldTermEntryIsNotCommittedByCounting(t *testing.T) {
 	r := newMember(1, 3, HardState{CurrentTerm: 3}, command(2, 2, "old"))
 	elect(t, r) // appends the no-op of term 4 at index 3

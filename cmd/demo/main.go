@@ -160,7 +160,7 @@ func (d *demo) leader() (pod string, voters int, err error) {
 	return pod, voters, nil
 }
 
-// submit returns the workflows that the cluster has acknowledged. Each of them joins three words.
+// submit returns the ID of an acknowledged workflow, which joins three words.
 func (d *demo) submit() (id string, err error) {
 	const tasks = `[{"type": "join", "payload": "a"}, {"type": "join", "payload": "b", "dependencies": [0]}, {"type": "join", "payload": "c", "dependencies": [1]}]`
 	return d.schedctl(d.workers[0], tasks, "submit", "-")

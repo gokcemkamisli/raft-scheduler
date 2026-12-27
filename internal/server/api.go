@@ -144,12 +144,12 @@ type schedulerAPI struct {
 	*Server
 }
 
-func (a schedulerAPI) do(ctx context.Context, id, seq uint64, command []byte) (sched.Result, error) {
+func (a schedulerAPI) do(ctx context.Context, id, seq uint64, command []byte) error {
 	r, err := callMember(ctx, a.Server, len(command), func(m *member, done func(sched.Result, error)) { m.Do(id, seq, command, done) })
 	if err != nil {
-		return r, err
+		return err
 	}
-	return r, codeOfResult(r.Status)
+	return codeOfResult(r.Status)
 }
 
 func (a schedulerAPI) OpenSession(ctx context.Context, r *schedulerv1.OpenSessionRequest) (*schedulerv1.OpenSessionResponse, error) {
@@ -194,8 +194,7 @@ func (a schedulerAPI) SubmitWorkflow(ctx context.Context, r *schedulerv1.SubmitW
 }
 
 func (a schedulerAPI) CancelWorkflow(ctx context.Context, r *schedulerv1.CancelWorkflowRequest) (*schedulerv1.CancelWorkflowResponse, error) {
-	_, err := a.do(ctx, r.GetSession(), r.GetSeq(), sched.CancelWorkflow(r.GetWorkflow()))
-	return &schedulerv1.CancelWorkflowResponse{}, err
+	return &schedulerv1.CancelWorkflowResponse{}, a.do(ctx, r.GetSession(), r.GetSeq(), sched.CancelWorkflow(r.GetWorkflow()))
 }
 
 func (a schedulerAPI) GetWorkflow(ctx context.Context, r *schedulerv1.GetWorkflowRequest) (*schedulerv1.GetWorkflowResponse, error) {
@@ -234,11 +233,9 @@ func (a schedulerAPI) ClaimTask(ctx context.Context, r *schedulerv1.ClaimTaskReq
 }
 
 func (a schedulerAPI) RenewLease(ctx context.Context, r *schedulerv1.RenewLeaseRequest) (*schedulerv1.RenewLeaseResponse, error) {
-	_, err := a.do(ctx, r.GetSession(), r.GetSeq(), sched.RenewLease(r.GetToken()))
-	return &schedulerv1.RenewLeaseResponse{}, err
+	return &schedulerv1.RenewLeaseResponse{}, a.do(ctx, r.GetSession(), r.GetSeq(), sched.RenewLease(r.GetToken()))
 }
 
 func (a schedulerAPI) CompleteTask(ctx context.Context, r *schedulerv1.CompleteTaskRequest) (*schedulerv1.CompleteTaskResponse, error) {
-	_, err := a.do(ctx, r.GetSession(), r.GetSeq(), sched.CompleteTask(r.GetToken(), r.GetSuccess(), r.GetResult()))
-	return &schedulerv1.CompleteTaskResponse{}, err
+	return &schedulerv1.CompleteTaskResponse{}, a.do(ctx, r.GetSession(), r.GetSeq(), sched.CompleteTask(r.GetToken(), r.GetSuccess(), r.GetResult()))
 }

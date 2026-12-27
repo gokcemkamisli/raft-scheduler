@@ -73,9 +73,9 @@ func (r *Raft) after(c Change) (Configuration, error) {
 	return next, nil
 }
 
-// caughtUp measures time, because under load many entries are always on their way. A quorum may
-// depend on the new voter at once. It also requires the entry that added the learner: before that it may belong to no cluster
-// and drop requests for its vote.
+// caughtUp measures time, because under load many entries are always on their way. It also
+// requires the entry that added the learner: before that it may belong to no cluster and drop
+// requests for its vote, which a quorum may need at once.
 func (r *Raft) caughtUp(id MemberID) bool {
 	matchIndex := r.followers[id].matchIndex
 	return r.answers(id) && matchIndex >= r.log.configurationIndex() && matchIndex >= r.atHeartbeat[0]
