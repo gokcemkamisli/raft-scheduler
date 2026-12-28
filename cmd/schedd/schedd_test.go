@@ -50,6 +50,7 @@ func TestMain(m *testing.M) {
 // member is a process that can be killed and started again.
 type member struct {
 	address string
+	binary  string
 	args    []string
 	log     *os.File
 	process *exec.Cmd
@@ -57,6 +58,11 @@ type member struct {
 }
 
 func newMember(t testing.TB, flags ...string) *member {
+	t.Helper()
+	return newMemberOf(t, filepath.Join(binaries, "schedd"), flags...)
+}
+
+func newMemberOf(t testing.TB, binary string, flags ...string) *member {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -80,7 +86,7 @@ func newMember(t testing.TB, flags ...string) *member {
 		t.Fatal(err)
 	}
 	m := &member{
-		address: address, log: log, api: schedulerv1.NewOperatorServiceClient(connection),
+		address: address, binary: binary, log: log, api: schedulerv1.NewOperatorServiceClient(connection),
 		args: append([]string{"-listen", address, "-address", address, "-data", data, "-poll", "2s"}, flags...),
 	}
 	m.start(t)
@@ -96,7 +102,7 @@ func newMember(t testing.TB, flags ...string) *member {
 
 func (m *member) start(t testing.TB) {
 	t.Helper()
-	m.process = exec.Command(filepath.Join(binaries, "schedd"), m.args...)
+	m.process = exec.Command(m.binary, m.args...)
 	m.process.Stdout, m.process.Stderr = m.log, m.log
 	if err := m.process.Start(); err != nil {
 		t.Fatal(err)
@@ -128,12 +134,17 @@ func newCluster(t testing.TB, size int, flags ...string) cluster {
 	for range size {
 		c = append(c, newMember(t, flags...))
 	}
+	c.form(t)
+	return c
+}
+
+func (c cluster) form(t testing.TB) {
+	t.Helper()
 	c.schedctl(t, "bootstrap", c[0].address)
 	for _, m := range c[1:] {
 		c.schedctl(t, "member", "add", m.address)
 		c.schedctl(t, "member", "promote", fmt.Sprint(m.status().GetId()))
 	}
-	return c
 }
 
 func (c cluster) addresses() (all []string) {
@@ -408,5 +419,101 @@ func TestSchedctl(t *testing.T) {
 	out := c.schedctl(t, "member", "list")
 	if strings.Contains(out, old) || !strings.Contains(out, replacement.address) || strings.Count(out, "voter") != 2 || strings.Count(out, "leader") != 1 {
 		t.Errorf("member list shows\n%s", out)
+	}
+}
+
+func eventually(t *testing.T, what string, condition func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !condition(); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("still waiting: %s", what)
+		}
+	}
+}
+
+// letLead stops the third member for a while, because the leader chooses its successor.
+func (c cluster) letLead(t *testing.T, next *member) {
+	t.Helper()
+	leader, _ := c.leader(t, 0)
+	if leader == next {
+		return
+	}
+	third := c[slices.IndexFunc(c, func(m *member) bool { return m != leader && m != next })]
+	third.kill(t)
+	eventually(t, "the new build to lead", func() bool {
+		c.trySchedctl("transfer") //nolint:errcheck // The leader may still count on the third.
+		return next.status().GetLeading()
+	})
+	third.start(t)
+}
+
+// firstBuild is the last one that knows only version 1.
+const firstBuild = "github.com/gokcemkamisli/raft-scheduler/cmd/schedd@v0.0.0-20261227141242-98d17404a35a"
+
+func TestClusterIsUpgradedWhileItRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	install := exec.Command("go", "install", firstBuild)
+	install.Env = append(os.Environ(), "GOBIN="+dir, "GOPRIVATE=github.com/gokcemkamisli/raft-scheduler")
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("installing the first build: %v\n%s", err, out)
+	}
+	var c cluster
+	for range 3 {
+		c = append(c, newMemberOf(t, filepath.Join(dir, "schedd"), "-election-timeout", "300ms", "-heartbeat", "50ms"))
+	}
+	c.form(t)
+	file := filepath.Join(t.TempDir(), "workflow.json")
+	if err := os.WriteFile(file, []byte(`[{"type": "a", "payload": "x"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(reason string, args ...string) {
+		t.Helper()
+		if out, err := c.trySchedctl(args...); err == nil || !strings.Contains(out, reason) {
+			t.Errorf("schedctl %v: %v\n%s\nwant %q", args, err, out, reason)
+		}
+	}
+
+	var ids []string
+	restart := func(m *member, binary string) {
+		t.Helper()
+		m.kill(t)
+		m.binary = binary
+		m.start(t)
+		ids = append(ids, strings.TrimSpace(c.schedctl(t, "submit", file)))
+	}
+	oldBuild, newBuild := c[0].binary, filepath.Join(binaries, "schedd")
+	restart(c[0], newBuild)
+	c.letLead(t, c[0]) // The old builds must understand the new one.
+	ids = append(ids, strings.TrimSpace(c.schedctl(t, "submit", file)))
+	refused("a member runs an older build", "upgrade")
+	restart(c[0], oldBuild)
+	for _, m := range c {
+		restart(m, newBuild)
+	}
+	refused("until it is upgraded", "submit", file, "order 42")
+	eventually(t, "every member to say what it knows", func() bool {
+		out, err := c.trySchedctl("upgrade")
+		return err == nil && out == "the cluster runs version 2\n"
+	})
+	ids = append(ids, strings.TrimSpace(c.schedctl(t, "submit", file, "order 42")))
+
+	for _, m := range c {
+		m.kill(t)
+	}
+	for _, m := range c {
+		m.start(t)
+	}
+	if again := strings.TrimSpace(c.schedctl(t, "submit", file, "order 42")); again != ids[len(ids)-1] {
+		t.Errorf("after a restart the key finds the workflow %s, want %s", again, ids[len(ids)-1])
+	}
+	list := c.schedctl(t, "list")
+	for _, id := range ids {
+		if !strings.Contains(list, "\n"+id+" ") {
+			t.Errorf("workflow %s is missing in\n%s", id, list)
+		}
+	}
+	if n := strings.Count(list, "\n"); n != 1+len(ids) {
+		t.Errorf("%d workflows, want %d", n-1, len(ids))
 	}
 }

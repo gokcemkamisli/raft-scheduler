@@ -33,6 +33,7 @@ const usage = `Usage: schedctl [flags] command
   member remove <id>
   member replace <old id> <address>   remove, add and promote
   transfer                            let another member lead
+  upgrade                             use what a new build adds, once every member runs it; there is no way back
   submit <file> [<key>]               submit a workflow; - is stdin; a key makes it safe to repeat
   get <workflow>
   list [<state>]                      show the workflows, the newest first: running, succeeded, failed or cancelled
@@ -89,6 +90,8 @@ func run(ctx context.Context, members, args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "transfer":
 		return o.transfer(ctx)
+	case len(args) == 1 && args[0] == "upgrade":
+		return o.upgrade(ctx)
 	case len(args) == 2 && args[0] == "member" && args[1] == "list":
 		return o.list(ctx)
 	case len(args) == 3 && args[0] == "member" && args[1] == "add":
@@ -272,6 +275,21 @@ func (o operator) transfer(ctx context.Context) error {
 		return schedulerv1.NewOperatorServiceClient(m).TransferLeadership(ctx, &schedulerv1.TransferLeadershipRequest{})
 	})
 	return err
+}
+
+func (o operator) upgrade(ctx context.Context) error {
+	r, err := rpc.Call(ctx, o.cluster, rpc.RequestTime, func(ctx context.Context, m *grpc.ClientConn) (*schedulerv1.UpgradeResponse, error) {
+		r, err := schedulerv1.NewOperatorServiceClient(m).Upgrade(ctx, &schedulerv1.UpgradeRequest{})
+		if status.Code(err) == codes.Unimplemented {
+			err = status.Error(codes.FailedPrecondition, "a member runs an older build")
+		}
+		return r, err
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("the cluster runs version %d\n", r.GetVersion())
+	return nil
 }
 
 func (o operator) list(ctx context.Context) error {

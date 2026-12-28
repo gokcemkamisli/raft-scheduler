@@ -15,6 +15,7 @@ import (
 	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 )
 
 const (
@@ -129,7 +130,7 @@ func (t *transport) stream(ctx context.Context, p *peer) error {
 		select {
 		case m := <-p.queue:
 			r := encodeMessage(m)
-			r.Cluster, r.FromAddress = t.cluster, t.address
+			r.Cluster, r.FromAddress, r.Version = t.cluster, t.address, sched.Latest
 			if err := stream.Send(r); err != nil {
 				return err
 			}

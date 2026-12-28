@@ -93,8 +93,8 @@ somewhere". Section 4.4 shows a partition where the difference matters.
   private network. Adding mTLS would not change the protocol.
 - State larger than memory, sharding, multiple Raft groups.
 - Reads from followers.
-- Mixed versions with different state machine behaviour. A rolling restart is
-  supported; an upgrade that changes how a command is applied is not.
+- Going back to an older build once the cluster uses what a newer one added
+  (section 9.2).
 - Recovery after a majority of disks is lost (section 6.6).
 - Cron schedules, priorities, workflow-level timeouts.
 
@@ -756,6 +756,7 @@ task:      Blocked -> Ready -> Leased -> Succeeded
 | `RenewLease(token)` | If the lease is active, increments its `renewal`. |
 | `CompleteTask(token, outcome)` | If the lease is active, records success or failure. Otherwise `StaleLease`. |
 | `TimerFired(key)` | Section 7.2. Proposed by the leader only. |
+| `Upgrade(version)` | Section 9.2. |
 
 A failure, an expired lease and an attempt timeout each use up one attempt. While
 attempts remain, the task waits in `Backoff` for `base * 2^(n-1)`, capped, and
@@ -1130,6 +1131,41 @@ proves that the worker reaches no member.
 
 *Rejected: a NetworkPolicy.* Its implementation in kind accepts packets of established
 connections, so a gRPC stream might survive it.
+
+### 9.2 Upgrades
+
+A new build may give a command another meaning, or the snapshot another content. While the members
+are restarted one by one, both builds apply the same log. If they did it differently, their
+states would diverge, and no part of Raft would notice.
+
+So the state machine has a **version**, which is part of its state. A build knows every version up
+to its newest one and applies each entry by the rules of the version that the state has at that
+point. The command `Upgrade` changes it at one index, on all members alike. Until then a new
+build does exactly what the old one does, including the bytes of its snapshots, because an old
+member may have to install them. Both directions are tested: a recording of the last build with
+only version 1 must give the same answers and the same snapshot, and a cluster of real processes
+of that build is replaced by the current one while it runs, after one member went there and back.
+
+| Version | Adds |
+|---------|------|
+| 1 | the beginning |
+| 2 | Keys of workflows (section 7.4), and the version itself in the snapshot |
+
+The operator restarts every member with the new build, then runs `schedctl upgrade`, then lets
+clients use what is new. A member of version 1 ignores a key, as it does every unknown field.
+
+**A member that does not know the version stops.** It cannot apply the next entry without
+guessing, whether it finds the version in the log or in a snapshot. This alone makes the upgrade
+safe. In addition, each Raft message says which version its sender knows, and the leader refuses to
+upgrade while a member has not said that it knows the newest one. This check can be out of
+date, if a member goes back to the old build at that moment. It only protects progress: too
+many stopped members would cost the quorum.
+
+The builds of version 1 have no such stop. One that is started again after the upgrade would
+apply the log wrongly, so this must not be done.
+
+*Rejected: upgrade as soon as every member can.* The operator could no longer go back to the old
+build if the new one misbehaves. Before `schedctl upgrade`, that is an ordinary restart.
 
 ## 10. Measurements
 

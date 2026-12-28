@@ -30,6 +30,8 @@ service OperatorService {
   rpc PromoteMember(PromoteMemberRequest) returns (PromoteMemberResponse);
   rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
   rpc TransferLeadership(TransferLeadershipRequest) returns (TransferLeadershipResponse);
+  // Goes to the newest version that the members know. They must all know the same one.
+  rpc Upgrade(UpgradeRequest) returns (UpgradeResponse);
 }
 
 enum Owner {
@@ -219,3 +221,9 @@ message RemoveMemberResponse {}
 message TransferLeadershipRequest {}
 
 message TransferLeadershipResponse {}
+
+message UpgradeRequest {}
+
+message UpgradeResponse {
+  uint32 version = 1;
+}

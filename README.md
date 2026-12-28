@@ -114,6 +114,18 @@ A task can run more than once, because no scheduler can tell a dead worker from 
 handler that writes somewhere should pass `t.Token` along, and that place should refuse a token
 lower than one it has seen. [`internal/fencedstore`](internal/fencedstore) shows how.
 
+## Upgrade it
+
+Members of the old and the new build work together, so a cluster is upgraded while it runs: stop one
+member, start the new build with the same data, and go on with the next one. New features wait
+until every member can use them:
+
+```sh
+bin/schedctl -members $MEMBERS upgrade
+```
+
+Until then you can return to the old build in the same way.
+
 ## How it works
 
 ```
@@ -173,7 +185,8 @@ median of 20 kills, and within 2.03 s in the slowest. The election timeout is 1 
   not occur often enough. To show that the simulator is not blind, a test puts
   [five known bugs](internal/sim/testdata/bugs) into the code, and it has to find each.
 - **Real processes.** [A test](cmd/schedd/schedd_test.go) kills the leader five times with
-  `kill -9` under load. It then checks that no acknowledged workflow is lost or doubled.
+  `kill -9` under load. It then checks that no acknowledged workflow is lost or doubled. Another
+  one replaces a cluster of an older build, one process at a time.
 - **Linearizability.** Porcupine checks what the simulated clients saw.
 
 These tests do not see everything. The simulator found that a refusal from an old term could look
@@ -194,7 +207,7 @@ like a conflict in the log (`24967e8`). But reviews found bugs that it was blind
 - `/ready` means that a member hears a leader, not that it has caught up.
 - A member stops when its disk returns damaged data, and an operator has to replace it. If a
   majority of the disks is lost, the state is lost.
-- All members must run the same version, and a new version may not read the data of an old one.
+- After `schedctl upgrade` there is no way back to an older build.
 - It has run in tests and on local Kubernetes, never in production.
 
 ## Development

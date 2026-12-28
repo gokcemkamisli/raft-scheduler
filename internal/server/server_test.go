@@ -241,7 +241,7 @@ func TestOnlyALeaderBindsANewMember(t *testing.T) {
 	me := p.identity.Member
 	step := func(m raft.Message) (cluster uint64) {
 		return inLoop(p, func() uint64 {
-			if err := p.step(77, "127.0.0.1:1", m); err != nil {
+			if err := p.step(77, "127.0.0.1:1", sched.Latest, m); err != nil {
 				t.Error(err)
 			}
 			return p.identity.Cluster

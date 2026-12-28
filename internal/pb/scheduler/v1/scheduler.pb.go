@@ -1928,6 +1928,86 @@ func (*TransferLeadershipResponse) Descriptor() ([]byte, []int) {
 	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{33}
 }
 
+type UpgradeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpgradeRequest) Reset() {
+	*x = UpgradeRequest{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpgradeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpgradeRequest) ProtoMessage() {}
+
+func (x *UpgradeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpgradeRequest.ProtoReflect.Descriptor instead.
+func (*UpgradeRequest) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{34}
+}
+
+type UpgradeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Version       uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpgradeResponse) Reset() {
+	*x = UpgradeResponse{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpgradeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpgradeResponse) ProtoMessage() {}
+
+func (x *UpgradeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpgradeResponse.ProtoReflect.Descriptor instead.
+func (*UpgradeResponse) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *UpgradeResponse) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
 var File_scheduler_v1_scheduler_proto protoreflect.FileDescriptor
 
 const file_scheduler_v1_scheduler_proto_rawDesc = "" +
@@ -2029,7 +2109,10 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\"\x16\n" +
 	"\x14RemoveMemberResponse\"\x1b\n" +
 	"\x19TransferLeadershipRequest\"\x1c\n" +
-	"\x1aTransferLeadershipResponse*B\n" +
+	"\x1aTransferLeadershipResponse\"\x10\n" +
+	"\x0eUpgradeRequest\"+\n" +
+	"\x0fUpgradeResponse\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion*B\n" +
 	"\x05Owner\x12\x15\n" +
 	"\x11OWNER_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fOWNER_CLIENT\x10\x01\x12\x10\n" +
@@ -2059,14 +2142,15 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\tClaimTask\x12\x1e.scheduler.v1.ClaimTaskRequest\x1a\x1f.scheduler.v1.ClaimTaskResponse\x12O\n" +
 	"\n" +
 	"RenewLease\x12\x1f.scheduler.v1.RenewLeaseRequest\x1a .scheduler.v1.RenewLeaseResponse\x12U\n" +
-	"\fCompleteTask\x12!.scheduler.v1.CompleteTaskRequest\x1a\".scheduler.v1.CompleteTaskResponse2\x95\x04\n" +
+	"\fCompleteTask\x12!.scheduler.v1.CompleteTaskRequest\x1a\".scheduler.v1.CompleteTaskResponse2\xdd\x04\n" +
 	"\x0fOperatorService\x12L\n" +
 	"\tGetMember\x12\x1e.scheduler.v1.GetMemberRequest\x1a\x1f.scheduler.v1.GetMemberResponse\x12L\n" +
 	"\tBootstrap\x12\x1e.scheduler.v1.BootstrapRequest\x1a\x1f.scheduler.v1.BootstrapResponse\x12L\n" +
 	"\tAddMember\x12\x1e.scheduler.v1.AddMemberRequest\x1a\x1f.scheduler.v1.AddMemberResponse\x12X\n" +
 	"\rPromoteMember\x12\".scheduler.v1.PromoteMemberRequest\x1a#.scheduler.v1.PromoteMemberResponse\x12U\n" +
 	"\fRemoveMember\x12!.scheduler.v1.RemoveMemberRequest\x1a\".scheduler.v1.RemoveMemberResponse\x12g\n" +
-	"\x12TransferLeadership\x12'.scheduler.v1.TransferLeadershipRequest\x1a(.scheduler.v1.TransferLeadershipResponseBNZLgithub.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1;schedulerv1b\x06proto3"
+	"\x12TransferLeadership\x12'.scheduler.v1.TransferLeadershipRequest\x1a(.scheduler.v1.TransferLeadershipResponse\x12F\n" +
+	"\aUpgrade\x12\x1c.scheduler.v1.UpgradeRequest\x1a\x1d.scheduler.v1.UpgradeResponseBNZLgithub.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1;schedulerv1b\x06proto3"
 
 var (
 	file_scheduler_v1_scheduler_proto_rawDescOnce sync.Once
@@ -2081,7 +2165,7 @@ func file_scheduler_v1_scheduler_proto_rawDescGZIP() []byte {
 }
 
 var file_scheduler_v1_scheduler_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(Owner)(0),                         // 0: scheduler.v1.Owner
 	(WorkflowState)(0),                 // 1: scheduler.v1.WorkflowState
@@ -2120,7 +2204,9 @@ var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(*RemoveMemberResponse)(nil),       // 34: scheduler.v1.RemoveMemberResponse
 	(*TransferLeadershipRequest)(nil),  // 35: scheduler.v1.TransferLeadershipRequest
 	(*TransferLeadershipResponse)(nil), // 36: scheduler.v1.TransferLeadershipResponse
-	(*durationpb.Duration)(nil),        // 37: google.protobuf.Duration
+	(*UpgradeRequest)(nil),             // 37: scheduler.v1.UpgradeRequest
+	(*UpgradeResponse)(nil),            // 38: scheduler.v1.UpgradeResponse
+	(*durationpb.Duration)(nil),        // 39: google.protobuf.Duration
 }
 var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	0,  // 0: scheduler.v1.OpenSessionRequest.owner:type_name -> scheduler.v1.Owner
@@ -2132,7 +2218,7 @@ var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	1,  // 6: scheduler.v1.ListWorkflowsRequest.state:type_name -> scheduler.v1.WorkflowState
 	1,  // 7: scheduler.v1.WorkflowSummary.state:type_name -> scheduler.v1.WorkflowState
 	16, // 8: scheduler.v1.ListWorkflowsResponse.workflows:type_name -> scheduler.v1.WorkflowSummary
-	37, // 9: scheduler.v1.ClaimTaskResponse.lease_duration:type_name -> google.protobuf.Duration
+	39, // 9: scheduler.v1.ClaimTaskResponse.lease_duration:type_name -> google.protobuf.Duration
 	25, // 10: scheduler.v1.GetMemberResponse.members:type_name -> scheduler.v1.Member
 	3,  // 11: scheduler.v1.SchedulerService.OpenSession:input_type -> scheduler.v1.OpenSessionRequest
 	5,  // 12: scheduler.v1.SchedulerService.CloseSession:input_type -> scheduler.v1.CloseSessionRequest
@@ -2149,23 +2235,25 @@ var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	31, // 23: scheduler.v1.OperatorService.PromoteMember:input_type -> scheduler.v1.PromoteMemberRequest
 	33, // 24: scheduler.v1.OperatorService.RemoveMember:input_type -> scheduler.v1.RemoveMemberRequest
 	35, // 25: scheduler.v1.OperatorService.TransferLeadership:input_type -> scheduler.v1.TransferLeadershipRequest
-	4,  // 26: scheduler.v1.SchedulerService.OpenSession:output_type -> scheduler.v1.OpenSessionResponse
-	6,  // 27: scheduler.v1.SchedulerService.CloseSession:output_type -> scheduler.v1.CloseSessionResponse
-	9,  // 28: scheduler.v1.SchedulerService.SubmitWorkflow:output_type -> scheduler.v1.SubmitWorkflowResponse
-	11, // 29: scheduler.v1.SchedulerService.CancelWorkflow:output_type -> scheduler.v1.CancelWorkflowResponse
-	14, // 30: scheduler.v1.SchedulerService.GetWorkflow:output_type -> scheduler.v1.GetWorkflowResponse
-	17, // 31: scheduler.v1.SchedulerService.ListWorkflows:output_type -> scheduler.v1.ListWorkflowsResponse
-	19, // 32: scheduler.v1.SchedulerService.ClaimTask:output_type -> scheduler.v1.ClaimTaskResponse
-	21, // 33: scheduler.v1.SchedulerService.RenewLease:output_type -> scheduler.v1.RenewLeaseResponse
-	23, // 34: scheduler.v1.SchedulerService.CompleteTask:output_type -> scheduler.v1.CompleteTaskResponse
-	26, // 35: scheduler.v1.OperatorService.GetMember:output_type -> scheduler.v1.GetMemberResponse
-	28, // 36: scheduler.v1.OperatorService.Bootstrap:output_type -> scheduler.v1.BootstrapResponse
-	30, // 37: scheduler.v1.OperatorService.AddMember:output_type -> scheduler.v1.AddMemberResponse
-	32, // 38: scheduler.v1.OperatorService.PromoteMember:output_type -> scheduler.v1.PromoteMemberResponse
-	34, // 39: scheduler.v1.OperatorService.RemoveMember:output_type -> scheduler.v1.RemoveMemberResponse
-	36, // 40: scheduler.v1.OperatorService.TransferLeadership:output_type -> scheduler.v1.TransferLeadershipResponse
-	26, // [26:41] is the sub-list for method output_type
-	11, // [11:26] is the sub-list for method input_type
+	37, // 26: scheduler.v1.OperatorService.Upgrade:input_type -> scheduler.v1.UpgradeRequest
+	4,  // 27: scheduler.v1.SchedulerService.OpenSession:output_type -> scheduler.v1.OpenSessionResponse
+	6,  // 28: scheduler.v1.SchedulerService.CloseSession:output_type -> scheduler.v1.CloseSessionResponse
+	9,  // 29: scheduler.v1.SchedulerService.SubmitWorkflow:output_type -> scheduler.v1.SubmitWorkflowResponse
+	11, // 30: scheduler.v1.SchedulerService.CancelWorkflow:output_type -> scheduler.v1.CancelWorkflowResponse
+	14, // 31: scheduler.v1.SchedulerService.GetWorkflow:output_type -> scheduler.v1.GetWorkflowResponse
+	17, // 32: scheduler.v1.SchedulerService.ListWorkflows:output_type -> scheduler.v1.ListWorkflowsResponse
+	19, // 33: scheduler.v1.SchedulerService.ClaimTask:output_type -> scheduler.v1.ClaimTaskResponse
+	21, // 34: scheduler.v1.SchedulerService.RenewLease:output_type -> scheduler.v1.RenewLeaseResponse
+	23, // 35: scheduler.v1.SchedulerService.CompleteTask:output_type -> scheduler.v1.CompleteTaskResponse
+	26, // 36: scheduler.v1.OperatorService.GetMember:output_type -> scheduler.v1.GetMemberResponse
+	28, // 37: scheduler.v1.OperatorService.Bootstrap:output_type -> scheduler.v1.BootstrapResponse
+	30, // 38: scheduler.v1.OperatorService.AddMember:output_type -> scheduler.v1.AddMemberResponse
+	32, // 39: scheduler.v1.OperatorService.PromoteMember:output_type -> scheduler.v1.PromoteMemberResponse
+	34, // 40: scheduler.v1.OperatorService.RemoveMember:output_type -> scheduler.v1.RemoveMemberResponse
+	36, // 41: scheduler.v1.OperatorService.TransferLeadership:output_type -> scheduler.v1.TransferLeadershipResponse
+	38, // 42: scheduler.v1.OperatorService.Upgrade:output_type -> scheduler.v1.UpgradeResponse
+	27, // [27:43] is the sub-list for method output_type
+	11, // [11:27] is the sub-list for method input_type
 	11, // [11:11] is the sub-list for extension type_name
 	11, // [11:11] is the sub-list for extension extendee
 	0,  // [0:11] is the sub-list for field type_name
@@ -2182,7 +2270,7 @@ func file_scheduler_v1_scheduler_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_scheduler_v1_scheduler_proto_rawDesc), len(file_scheduler_v1_scheduler_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   34,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

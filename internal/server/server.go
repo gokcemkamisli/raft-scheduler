@@ -78,6 +78,7 @@ type member struct {
 	raft      *raft.Raft
 	replica   *replica.Replica
 	transport *transport
+	versions  map[raft.MemberID]int // the newest that each one has said it knows
 	stop      context.CancelFunc
 }
 
@@ -156,12 +157,16 @@ func (s *Server) start() error {
 	sessions := session.New(s.Sessions, scheduler)
 	sessions.Restore(recovered.Snapshot.State)
 	ctx, stop := context.WithCancel(context.Background())
-	m := &member{scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address), stop: stop}
+	m := &member{
+		scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address), stop: stop,
+		versions: map[raft.MemberID]int{s.identity.Member: sched.Latest},
+	}
 	m.replica = replica.New(replica.Options{CompactBytes: compactBytes, KeepBytes: keepBytes}, core, log, m.transport, sessions)
 	m.Service = service.New(m.replica, sessions, scheduler, s.PollTime)
 	s.member = m
 	s.Log.Info("member started", "member", s.identity.Member, "cluster", s.identity.Cluster,
-		"term", recovered.HardState.CurrentTerm, "snapshot", recovered.Snapshot.LastIncludedIndex, "torn", recovered.Torn)
+		"term", recovered.HardState.CurrentTerm, "snapshot", recovered.Snapshot.LastIncludedIndex, "torn", recovered.Torn,
+		"version", scheduler.Version(), "newest version", sched.Latest)
 	return nil
 }
 
@@ -287,7 +292,7 @@ func (s *Server) receive(ctx context.Context, r *raftv1.SendRequest) error {
 		return err
 	}
 	select {
-	case s.inputs <- func() error { return s.step(r.GetCluster(), r.GetFromAddress(), m) }:
+	case s.inputs <- func() error { return s.step(r.GetCluster(), r.GetFromAddress(), int(r.GetVersion()), m) }:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -296,7 +301,7 @@ func (s *Server) receive(ctx context.Context, r *raftv1.SendRequest) error {
 	}
 }
 
-func (s *Server) step(cluster uint64, address string, m raft.Message) error {
+func (s *Server) step(cluster uint64, address string, version int, m raft.Message) error {
 	if m.To != s.identity.Member || cluster == 0 {
 		return nil
 	}
@@ -321,6 +326,7 @@ func (s *Server) step(cluster uint64, address string, m raft.Message) error {
 		}
 	}
 	s.member.transport.learn(m.From, address)
+	s.member.versions[m.From] = version
 	s.member.replica.Receive(s.now(), m)
 	return nil
 }

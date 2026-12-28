@@ -115,7 +115,7 @@ func codeOf(err error) error {
 		code = codes.Aborted
 	case errors.Is(err, service.ErrTooManySessions):
 		code = codes.ResourceExhausted
-	case errors.Is(err, raft.ErrImpossibleChange), errors.Is(err, ErrBelongsToCluster):
+	case errors.Is(err, raft.ErrImpossibleChange), errors.Is(err, ErrBelongsToCluster), errors.Is(err, errOldBuild):
 		code = codes.FailedPrecondition
 	}
 	return status.Error(code, err.Error())

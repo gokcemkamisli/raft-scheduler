@@ -29,6 +29,8 @@ type SendRequest struct {
 	FromAddress string `protobuf:"bytes,3,opt,name=from_address,json=fromAddress,proto3" json:"from_address,omitempty"`
 	To          uint64 `protobuf:"varint,4,opt,name=to,proto3" json:"to,omitempty"`
 	Term        uint64 `protobuf:"varint,5,opt,name=term,proto3" json:"term,omitempty"`
+	// The newest version of the state machine that the sender knows.
+	Version uint32 `protobuf:"varint,16,opt,name=version,proto3" json:"version,omitempty"`
 	// Types that are valid to be assigned to Body:
 	//
 	//	*SendRequest_PreVote
@@ -107,6 +109,13 @@ func (x *SendRequest) GetTo() uint64 {
 func (x *SendRequest) GetTerm() uint64 {
 	if x != nil {
 		return x.Term
+	}
+	return 0
+}
+
+func (x *SendRequest) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
 	}
 	return 0
 }
@@ -972,13 +981,14 @@ var File_raft_v1_raft_proto protoreflect.FileDescriptor
 
 const file_raft_v1_raft_proto_rawDesc = "" +
 	"\n" +
-	"\x12raft/v1/raft.proto\x12\araft.v1\"\x9b\x06\n" +
+	"\x12raft/v1/raft.proto\x12\araft.v1\"\xb5\x06\n" +
 	"\vSendRequest\x12\x18\n" +
 	"\acluster\x18\x01 \x01(\x04R\acluster\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\x04R\x04from\x12!\n" +
 	"\ffrom_address\x18\x03 \x01(\tR\vfromAddress\x12\x0e\n" +
 	"\x02to\x18\x04 \x01(\x04R\x02to\x12\x12\n" +
-	"\x04term\x18\x05 \x01(\x04R\x04term\x12-\n" +
+	"\x04term\x18\x05 \x01(\x04R\x04term\x12\x18\n" +
+	"\aversion\x18\x10 \x01(\rR\aversion\x12-\n" +
 	"\bpre_vote\x18\x06 \x01(\v2\x10.raft.v1.PreVoteH\x00R\apreVote\x12=\n" +
 	"\x0epre_vote_reply\x18\a \x01(\v2\x15.raft.v1.PreVoteReplyH\x00R\fpreVoteReply\x129\n" +
 	"\frequest_vote\x18\b \x01(\v2\x14.raft.v1.RequestVoteH\x00R\vrequestVote\x12I\n" +

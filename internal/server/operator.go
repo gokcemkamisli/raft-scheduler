@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -10,6 +11,8 @@ import (
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
 )
+
+var errOldBuild = errors.New("a member runs an older build")
 
 const maxAddressBytes = 300 // a DNS name with a port
 
@@ -73,4 +76,34 @@ func (a operatorAPI) RemoveMember(ctx context.Context, r *schedulerv1.RemoveMemb
 func (a operatorAPI) TransferLeadership(ctx context.Context, _ *schedulerv1.TransferLeadershipRequest) (*schedulerv1.TransferLeadershipResponse, error) {
 	_, err := callMember(ctx, a.Server, 0, func(m *member, done func(struct{}, error)) { done(struct{}{}, m.replica.TransferLeadership()) })
 	return &schedulerv1.TransferLeadershipResponse{}, err
+}
+
+func (a operatorAPI) Upgrade(ctx context.Context, _ *schedulerv1.UpgradeRequest) (*schedulerv1.UpgradeResponse, error) {
+	version, err := callMember(ctx, a.Server, 0, func(m *member, done func(int, error)) {
+		if !m.replica.Leading() {
+			done(0, raft.ErrNotLeader)
+			return
+		}
+		version, err := m.commonVersion()
+		if err != nil {
+			done(0, err)
+			return
+		}
+		m.Upgrade(version, func(err error) { done(version, err) })
+	})
+	return &schedulerv1.UpgradeResponse{Version: uint32(version)}, err
+}
+
+// commonVersion protects progress, not safety: a member that does not know the version stops.
+func (m *member) commonVersion() (newest int, err error) {
+	members := m.raft.Configuration().Members
+	for _, other := range members {
+		newest = max(newest, m.versions[other.ID])
+	}
+	for _, other := range members {
+		if m.versions[other.ID] < newest {
+			return 0, fmt.Errorf("%w: member %d has not said that it knows version %d", errOldBuild, other.ID, newest)
+		}
+	}
+	return newest, nil
 }
