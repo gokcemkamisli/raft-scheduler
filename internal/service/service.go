@@ -114,6 +114,10 @@ func (s *Service) Workflow(id uint64, done func(sched.Workflow, bool, error)) {
 	})
 }
 
+func (s *Service) Upgrade(version int, done func(error)) {
+	s.request(session.Unnumbered(sched.UpgradeTo(version)), func(_ session.Answer, err error) { done(err) })
+}
+
 // List includes every command that was answered before the call. See sched.Scheduler.
 func (s *Service) List(state sched.WorkflowState, below uint64, done func([]sched.Summary, error)) {
 	s.replica.Read(func(err error) {

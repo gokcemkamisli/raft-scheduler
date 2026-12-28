@@ -23,7 +23,7 @@ var taskTypes = []string{"a", "b"}
 // The waits are short, so that each ends several times in a run.
 func (p Plan) schedulerSettings() sched.Settings {
 	return sched.Settings{
-		TotalBytes: p.TotalBytes, PayloadBytes: 100, ResultBytes: 100, Tasks: 5, Dependencies: 3,
+		Version: p.Version, TotalBytes: p.TotalBytes, PayloadBytes: 100, ResultBytes: 100, Tasks: 5, Dependencies: 3,
 		LeaseDuration: 1500 * time.Millisecond, AttemptDuration: 3 * time.Second,
 		Backoff: 100 * time.Millisecond, MaxBackoff: 300 * time.Millisecond, Retention: 2 * time.Second,
 	}

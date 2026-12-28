@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"slices"
 	"time"
+
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 )
 
 // Plan determines every event of a run, together with the build.
@@ -22,6 +24,7 @@ type Plan struct {
 	ChunkBytes     int           `json:"chunkBytes"`
 	KeepBytes      int           `json:"keepBytes"`
 	TotalBytes     int           `json:"totalBytes"` // that all workflows may take
+	Version        int           `json:"version"`    // of the state machine, at the beginning
 	MaxDelay       time.Duration `json:"maxDelay"`
 	// Steady gives every message the same delay, so they keep their order and arrive together.
 	Steady bool `json:"steady,omitempty"`
@@ -207,6 +210,7 @@ func NewPlan(profile string, seed uint64) (Plan, error) {
 	for range p.nodes() {
 		p.ClockRates = append(p.ClockRates, 900+r.Int64N(200))
 	}
+	p.Version = 1 + r.IntN(sched.Latest)
 	return p, nil
 }
 

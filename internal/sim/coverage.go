@@ -76,6 +76,7 @@ const (
 	RefusalRepeated            Situation = "a copy of a refused submission is refused again"
 	KeyFound                   Situation = "a submission finds the workflow that has its key"
 	KeyRefused                 Situation = "a key is refused because its workflow has other tasks"
+	Upgraded                   Situation = "the state machine gets a new version"
 	SessionTimedOut            Situation = "an idle session ends"
 	TooManySessions            Situation = "a session is refused because there are too many"
 	WorkflowRemoved            Situation = "a finished workflow is removed"
@@ -88,6 +89,6 @@ func Situations() []Situation {
 		SnapshotInstalled, OldSnapshot, ReadAnswered, ReadRefused, RetryAnswered, LateCopyRefused, DiskFailed, PowerLossAfterError, DamageFound,
 		ChangeProposed, RemovalProposed, ChangeInherited, ChangeOverwritten, RemovedMemberLeads, LeaderRemoved, TransferBegun, SuccessorElected, LateTimeoutNow,
 		TaskRetried, LeaseRanOut, AttemptRanOut, ExpiredTooLate, RenewedTooLate, CompletedAfterReassignment, CompletedAfterCancel,
-		ClaimRepeated, ClaimFoundNothing, PolledAgain, RefusedForSpace, RefusalRepeated, KeyFound, KeyRefused, SessionTimedOut, TooManySessions, WorkflowRemoved,
+		ClaimRepeated, ClaimFoundNothing, PolledAgain, RefusedForSpace, RefusalRepeated, KeyFound, KeyRefused, Upgraded, SessionTimedOut, TooManySessions, WorkflowRemoved,
 	}, crashPoints...)
 }

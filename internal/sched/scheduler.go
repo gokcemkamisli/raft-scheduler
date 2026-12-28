@@ -11,8 +11,16 @@ import (
 	"time"
 )
 
-// Settings must be the same on every member and never change, because Apply decides with them.
+// Latest is the newest version of this state machine that the build knows. A change of what a command
+// does, or of the snapshot, needs a new one, and the older ones stay as they are (docs/design.md,
+// section 9.2).
+const Latest = 2
+
+const versionWithKeys = 2
+
+// Settings must be the same on every member, because Apply decides with them. Only Upgrade changes one.
 type Settings struct {
+	Version int
 	// TotalBytes includes the space reserved for results that do not exist yet.
 	TotalBytes      int
 	PayloadBytes    int // of one task
@@ -28,6 +36,7 @@ type Settings struct {
 
 func DefaultSettings() Settings {
 	return Settings{
+		Version:    Latest,
 		TotalBytes: 64 << 20, PayloadBytes: 16 << 10, ResultBytes: 16 << 10, Tasks: 256, Dependencies: 32,
 		LeaseDuration: 30 * time.Second, AttemptDuration: time.Hour,
 		Backoff: time.Second, MaxBackoff: 5 * time.Minute, Retention: 24 * time.Hour,
@@ -45,6 +54,9 @@ const (
 )
 
 func (s Settings) Validate(key string, tasks []TaskSpec) error {
+	if key != "" && s.Version < versionWithKeys {
+		return fmt.Errorf("a key needs version %d, but the cluster runs version %d until it is upgraded", versionWithKeys, s.Version)
+	}
 	if len(key) > maxKeyBytes {
 		return fmt.Errorf("key has %d bytes, want at most %d", len(key), maxKeyBytes)
 	}
@@ -162,6 +174,8 @@ func (s *Scheduler) Validate(key string, tasks []TaskSpec) error {
 	return s.settings.Validate(key, tasks)
 }
 
+func (s *Scheduler) Version() int { return s.settings.Version }
+
 func (s *Scheduler) LeaseDuration() time.Duration { return s.settings.LeaseDuration }
 
 func New(s Settings) *Scheduler {
@@ -181,7 +195,7 @@ func (s *Scheduler) Apply(index uint64, b []byte) []byte {
 		return Result{Status: Invalid}.encode()
 	}
 	switch c.Kind {
-	case Submit:
+	case Submit, SubmitWithKey:
 		return s.submit(index, c.Key, c.Tasks).encode()
 	case Cancel:
 		return s.cancel(c.Workflow).encode()
@@ -193,8 +207,23 @@ func (s *Scheduler) Apply(index uint64, b []byte) []byte {
 		return s.complete(index, c).encode()
 	case Fire:
 		return s.fire(index, c.Timer).encode()
+	case Upgrade:
+		return s.upgrade(c.Version).encode()
 	default:
 		panic(fmt.Sprintf("sched: unknown command %d", c.Kind))
+	}
+}
+
+func (s *Scheduler) upgrade(version int) Result {
+	mustKnow(version)
+	s.settings.Version = max(s.settings.Version, version)
+	return Result{Status: OK}
+}
+
+// mustKnow stops the member, which could only guess what the other ones do from here on.
+func mustKnow(version int) {
+	if version > Latest {
+		panic(fmt.Sprintf("the cluster runs version %d and this build knows only %d: start a newer build", version, Latest))
 	}
 }
 

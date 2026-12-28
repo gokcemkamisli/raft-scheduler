@@ -128,7 +128,7 @@ func (l *ledger) record(index uint64, command []byte) sched.Result {
 func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 	stale := sched.Result{Status: sched.StaleLease}
 	switch c.Kind {
-	case sched.Submit:
+	case sched.Submit, sched.SubmitWithKey:
 		return l.submit(index, c.Key, c.Tasks)
 	case sched.Cancel:
 		w := l.workflows[c.Workflow]
@@ -183,6 +183,12 @@ func (l *ledger) run(index uint64, c sched.Command) sched.Result {
 		return sched.Result{Status: sched.OK}
 	case sched.Fire:
 		return l.fire(index, c.Timer)
+	case sched.Upgrade:
+		if l.settings.Version < c.Version {
+			l.settings.Version = c.Version
+			l.w.cover(Upgraded)
+		}
+		return sched.Result{Status: sched.OK}
 	}
 	return sched.Result{Status: sched.Invalid}
 }
@@ -354,6 +360,9 @@ func (l *ledger) coverStaleCompletion(token uint64) {
 }
 
 func (l *ledger) compare(s *sched.Scheduler) string {
+	if s.Version() != l.settings.Version {
+		return fmt.Sprintf("version %d, want %d", s.Version(), l.settings.Version)
+	}
 	for _, id := range sortedKeys(l.workflows) {
 		want := l.workflows[id]
 		have, ok := s.Workflow(id)

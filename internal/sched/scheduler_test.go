@@ -27,7 +27,7 @@ func newLog(t *testing.T, s Settings) *log { return &log{T: t, Scheduler: New(s)
 
 func small() Settings {
 	return Settings{
-		TotalBytes: 10_000, PayloadBytes: 100, ResultBytes: 100, Tasks: 10, Dependencies: 3,
+		Version: Latest, TotalBytes: 10_000, PayloadBytes: 100, ResultBytes: 100, Tasks: 10, Dependencies: 3,
 		LeaseDuration: 10 * time.Second, AttemptDuration: time.Minute,
 		Backoff: time.Second, MaxBackoff: 5 * time.Second, Retention: time.Hour,
 	}
@@ -431,6 +431,7 @@ func TestEveryWaitArmsATimer(t *testing.T) {
 func everyKind() [][]byte {
 	return [][]byte{
 		SubmitWorkflow("k", []TaskSpec{spec("a"), spec("b", 0)}), claim(), CompleteTask(3, true, []byte("x")), CompleteTask(3, false, nil),
+		SubmitWorkflow("", []TaskSpec{spec("a")}), UpgradeTo(Latest),
 		RenewLease(3), CancelWorkflow(2), TimerFired(Timer{Kind: LeaseExpired, ID: 3}), TimerFired(Timer{Kind: BackoffOver, ID: 2, Version: 1}),
 	}
 }
@@ -477,6 +478,9 @@ func FuzzApply(f *testing.F) {
 		f.Add(command)
 	}
 	f.Fuzz(func(t *testing.T, command []byte) {
+		if c, err := DecodeCommand(command); err == nil && c.Version > Latest {
+			t.Skip("it has to stop the member")
+		}
 		l := newLog(t, small())
 		l.want(SubmitWorkflow("", []TaskSpec{spec("a"), spec("b", 0)}), OK)
 		l.want(claim(), OK)

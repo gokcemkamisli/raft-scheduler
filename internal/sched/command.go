@@ -29,23 +29,30 @@ const (
 	Renew
 	Complete
 	Fire
+	SubmitWithKey
+	Upgrade
 )
 
 type Command struct {
 	Kind     CommandKind
-	Key      string     // of Submit
-	Tasks    []TaskSpec // of Submit
+	Key      string     // of SubmitWithKey
+	Tasks    []TaskSpec // of Submit and SubmitWithKey
 	Workflow uint64     // of Cancel
 	Types    []string   // of Claim
 	Token    uint64     // of Renew and Complete
 	Success  bool       // of Complete
 	Result   []byte     // of Complete
 	Timer    Timer      // of Fire
+	Version  int        // of Upgrade
 }
 
 // SubmitWorkflow finds the workflow that already has the key, unless that is empty.
 func SubmitWorkflow(key string, tasks []TaskSpec) []byte {
-	return Command{Kind: Submit, Key: key, Tasks: tasks}.encode()
+	kind := Submit
+	if key != "" {
+		kind = SubmitWithKey
+	}
+	return Command{Kind: kind, Key: key, Tasks: tasks}.encode()
 }
 
 func CancelWorkflow(id uint64) []byte {
@@ -63,12 +70,17 @@ func CompleteTask(token uint64, success bool, result []byte) []byte {
 
 func TimerFired(t Timer) []byte { return Command{Kind: Fire, Timer: t}.encode() }
 
+// UpgradeTo stops every member whose build does not know the version.
+func UpgradeTo(version int) []byte { return Command{Kind: Upgrade, Version: version}.encode() }
+
 func (c Command) encode() []byte {
 	var e encoder
 	e.byte(byte(c.Kind))
 	switch c.Kind {
-	case Submit:
-		e.string(c.Key)
+	case Submit, SubmitWithKey:
+		if c.Kind == SubmitWithKey {
+			e.string(c.Key)
+		}
 		e.int(len(c.Tasks))
 		for _, t := range c.Tasks {
 			t.encodeSpec(&e)
@@ -91,6 +103,8 @@ func (c Command) encode() []byte {
 		e.uint(c.Timer.ID)
 		e.int(c.Timer.Task)
 		e.uint(c.Timer.Version)
+	case Upgrade:
+		e.int(c.Version)
 	default:
 		panic(fmt.Sprintf("sched: unknown command %d", c.Kind))
 	}
@@ -101,8 +115,12 @@ func DecodeCommand(b []byte) (Command, error) {
 	d := decoder{rest: b}
 	c := Command{Kind: CommandKind(d.byte())}
 	switch c.Kind {
-	case Submit:
-		c.Key = d.string()
+	case Submit, SubmitWithKey:
+		if c.Kind == SubmitWithKey {
+			if c.Key = d.string(); c.Key == "" {
+				return Command{}, errMalformed
+			}
+		}
 		for range d.items() {
 			c.Tasks = append(c.Tasks, decodeTaskSpec(&d))
 		}
@@ -118,6 +136,8 @@ func DecodeCommand(b []byte) (Command, error) {
 		c.Token, c.Success, c.Result = d.uint(), d.bool(), d.bytes()
 	case Fire:
 		c.Timer = Timer{Kind: TimerKind(d.byte()), ID: d.uint(), Task: d.int(), Version: d.uint()}
+	case Upgrade:
+		c.Version = d.int()
 	default:
 		return Command{}, errMalformed
 	}

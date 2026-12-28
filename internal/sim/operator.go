@@ -5,11 +5,12 @@ import (
 	"time"
 
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
+	"github.com/gokcemkamisli/raft-scheduler/internal/sched"
 )
 
 const operatorInterval = 200 * time.Millisecond
 
-// operator replaces members one by one. It asks whoever leads, so it can ask two leaders for
+// operator replaces members one by one, and upgrades the cluster once. It asks whoever leads, so it can ask two leaders for
 // different changes.
 type operator struct {
 	turns  uint64
@@ -31,6 +32,10 @@ func (w *world) runOperator() {
 				if err := n.replica.TransferLeadership(); err == nil {
 					w.cover(TransferBegun)
 				}
+				return
+			}
+			if n.scheduler.Version() < sched.Latest && r.IntN(20) == 0 {
+				n.service.Upgrade(sched.Latest, func(error) {})
 				return
 			}
 			c, ok := w.nextChange(n.raft.Configuration(), r.IntN(w.plan.Members))

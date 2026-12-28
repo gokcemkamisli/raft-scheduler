@@ -17,6 +17,7 @@ import (
 // workflow may be gone at any time.
 type view struct {
 	newest    uint64            // workflow or token
+	keyed     bool              // the cluster is known to accept keys
 	sessions  map[uint64]uint64 // the newest command of each
 	workflows map[uint64]known
 }
@@ -47,7 +48,7 @@ func (v view) step(op Operation) (bool, view) {
 	v.sessions = maps.Clone(v.sessions)
 	v.sessions[op.Session] = op.Seq
 	switch op.Command.Kind {
-	case sched.Submit:
+	case sched.Submit, sched.SubmitWithKey:
 		return v.submit(op.Command, op.Result)
 	case sched.Cancel:
 		w := v.workflows[op.Command.Workflow]
@@ -65,12 +66,16 @@ func (v view) step(op Operation) (bool, view) {
 		return v.claim(op.Command.Types, op.Result)
 	case sched.Renew, sched.Complete:
 		return v.finish(op.Command, op.Result)
-	case sched.Fire:
+	case sched.Fire, sched.Upgrade:
 	}
 	return false, v
 }
 
 func (v view) submit(c sched.Command, r sched.Result) (bool, view) {
+	if r.Status == sched.Invalid {
+		return c.Key != "" && !v.keyed, v
+	}
+	v.keyed = v.keyed || c.Key != ""
 	if id := v.newestWithKey(c.Key); id != 0 {
 		w := v.workflows[id]
 		same := slices.EqualFunc(w.tasks, c.Tasks, func(t knownTask, s sched.TaskSpec) bool { return reflect.DeepEqual(t.TaskSpec, s) })
@@ -250,7 +255,7 @@ func TestImpossibleHistoriesAreNotLinearizable(t *testing.T) {
 	earlier := submit // It has the lower ID, but the higher number.
 	earlier.Seq, earlier.Result.Workflow = 2, 3
 	keyed := func(seq, workflow uint64, tasks []sched.TaskSpec) Operation {
-		return Operation{Session: 2, Seq: seq, Command: sched.Command{Kind: sched.Submit, Key: "k", Tasks: tasks}, Result: ok(sched.Result{Workflow: workflow})}
+		return Operation{Session: 2, Seq: seq, Command: sched.Command{Kind: sched.SubmitWithKey, Key: "k", Tasks: tasks}, Result: ok(sched.Result{Workflow: workflow})}
 	}
 	claim := func(seq uint64, task int, token uint64) Operation {
 		return Operation{Session: 3, Seq: seq, Command: sched.Command{Kind: sched.Claim, Types: []string{"a"}}, Result: ok(sched.Result{Workflow: 5, Task: task, Token: token})}
