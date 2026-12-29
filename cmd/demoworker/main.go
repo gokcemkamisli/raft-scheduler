@@ -17,11 +17,12 @@ import (
 
 func main() {
 	members := flag.String("members", "", "addresses of some members, with commas between them")
+	tls := flag.String("tls", "", "directory with ca.crt, tls.crt and tls.key, or nothing for plain connections")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err := worker.Run(ctx, worker.Config{
-		Addresses: strings.Split(*members, ","), Slots: 4, Log: slog.Default(),
+		Addresses: strings.Split(*members, ","), TLS: *tls, Slots: 4, Log: slog.Default(),
 		Handlers: map[string]worker.Handler{"join": join, "sleep": sleep},
 	})
 	if err != nil {

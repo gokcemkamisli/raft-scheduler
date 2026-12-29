@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/gokcemkamisli/raft-scheduler/internal/certs"
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
 )
@@ -41,8 +42,23 @@ type Client struct {
 }
 
 // New needs the addresses of some members. It does not wait for a connection.
-func New(addresses ...string) (*Client, error) {
-	c, err := rpc.Dial(addresses)
+func New(addresses ...string) (*Client, error) { return dial("", addresses) }
+
+// NewWithTLS is New for members that run with TLS. The directory has the files ca.crt, tls.crt and
+// tls.key, which are read again for every connection.
+func NewWithTLS(dir string, addresses ...string) (*Client, error) {
+	if dir == "" {
+		return nil, errors.New("no directory with certificates")
+	}
+	return dial(dir, addresses)
+}
+
+func dial(dir string, addresses []string) (*Client, error) {
+	credentials, err := certs.Load(dir)
+	if err != nil {
+		return nil, err
+	}
+	c, err := rpc.Dial(addresses, credentials)
 	if err != nil {
 		return nil, err
 	}

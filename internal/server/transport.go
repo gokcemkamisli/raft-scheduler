@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 
 	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
@@ -31,13 +32,14 @@ const (
 // transport sends messages to other members. It drops them if a member is slower than the load,
 // which Raft tolerates.
 type transport struct {
-	cluster uint64
-	address string // of this member
-	log     *slog.Logger
-	idle    time.Duration
-	context context.Context
-	running sync.WaitGroup
-	dropped atomic.Uint64
+	cluster     uint64
+	address     string // of this member
+	credentials credentials.TransportCredentials
+	log         *slog.Logger
+	idle        time.Duration
+	context     context.Context
+	running     sync.WaitGroup
+	dropped     atomic.Uint64
 
 	mu        sync.Mutex
 	addresses map[raft.MemberID]string
@@ -51,9 +53,9 @@ type peer struct {
 	wanted  time.Time // when Send was last called; guarded by the mutex of the transport
 }
 
-func newTransport(ctx context.Context, cluster uint64, address string, log *slog.Logger) *transport {
+func newTransport(ctx context.Context, cluster uint64, address string, c credentials.TransportCredentials, log *slog.Logger) *transport {
 	return &transport{
-		cluster: cluster, address: address, log: log, idle: idleTimeout, context: ctx,
+		cluster: cluster, address: address, credentials: c, log: log, idle: idleTimeout, context: ctx,
 		addresses: map[raft.MemberID]string{}, peers: map[raft.MemberID]*peer{},
 	}
 }
@@ -125,7 +127,7 @@ func (t *transport) forget(id raft.MemberID, p *peer) {
 
 // stream sends what is queued over one connection, until that fails or the peer is idle.
 func (t *transport) stream(ctx context.Context, p *peer) error {
-	connection, err := rpc.Connect(p.address)
+	connection, err := rpc.Connect(p.address, t.credentials)
 	if err != nil {
 		return err
 	}

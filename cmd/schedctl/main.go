@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/gokcemkamisli/raft-scheduler/client"
+	"github.com/gokcemkamisli/raft-scheduler/internal/certs"
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
 )
@@ -38,6 +39,11 @@ const usage = `Usage: schedctl [flags] command
   get <workflow>
   list [<state>]                      show the workflows, the newest first: running, succeeded, failed or cancelled
   cancel <workflow>
+  cert <authority> <directory> [<host>...]
+                                      make a certificate for TLS: for a member if it has hosts, else for a
+                                      client; the authority is a directory, and is made if it is missing
+
+With TLS, bootstrap, member, transfer and upgrade need the certificate of a member.
 
 A workflow is a JSON list of tasks. Dependencies are positions of earlier tasks:
   [{"type": "load", "payload": "a.csv"},
@@ -47,6 +53,8 @@ Flags:
 `
 
 var errUsage = errors.New("unknown command")
+
+var certificates = flag.String("tls", "", "directory with ca.crt, tls.crt and tls.key, or nothing for plain connections")
 
 func main() {
 	flag.Usage = func() {
@@ -81,7 +89,10 @@ func run(ctx context.Context, members, args []string) error {
 	if len(args) == 2 && args[0] == "list" {
 		return list(ctx, members, client.WorkflowState(args[1]))
 	}
-	cluster, err := rpc.Dial(members)
+	if len(args) >= 3 && args[0] == "cert" {
+		return certs.Create(args[1], args[2], args[3:]...)
+	}
+	cluster, err := dial(members)
 	if err != nil {
 		return err
 	}
@@ -108,6 +119,21 @@ func run(ctx context.Context, members, args []string) error {
 	}
 }
 
+func dial(members []string) (*rpc.Cluster, error) {
+	credentials, err := certs.Load(*certificates)
+	if err != nil {
+		return nil, err
+	}
+	return rpc.Dial(members, credentials)
+}
+
+func newClient(members []string) (*client.Client, error) {
+	if *certificates == "" {
+		return client.New(members...)
+	}
+	return client.NewWithTLS(*certificates, members...)
+}
+
 func withID(text string, f func(uint64) error) error {
 	id, err := strconv.ParseUint(text, 10, 64)
 	if err != nil {
@@ -117,7 +143,7 @@ func withID(text string, f func(uint64) error) error {
 }
 
 func callAddress[T any](ctx context.Context, address string, request func(context.Context, schedulerv1.OperatorServiceClient) (T, error)) (T, error) {
-	c, err := rpc.Dial([]string{address})
+	c, err := dial([]string{address})
 	if err != nil {
 		var none T
 		return none, err
@@ -330,7 +356,7 @@ type taskJSON struct {
 }
 
 func workflow(ctx context.Context, members []string, command string, args []string) error {
-	c, err := client.New(members...)
+	c, err := newClient(members)
 	if err != nil {
 		return err
 	}
@@ -407,7 +433,7 @@ func show(ctx context.Context, c *client.Client, id uint64) error {
 }
 
 func list(ctx context.Context, members []string, state client.WorkflowState) error {
-	c, err := client.New(members...)
+	c, err := newClient(members)
 	if err != nil {
 		return err
 	}

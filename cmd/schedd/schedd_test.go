@@ -16,12 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-
 	"github.com/gokcemkamisli/raft-scheduler/client"
+	"github.com/gokcemkamisli/raft-scheduler/internal/certs"
 	"github.com/gokcemkamisli/raft-scheduler/internal/fencedstore"
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
+	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
 	"github.com/gokcemkamisli/raft-scheduler/worker"
 )
 
@@ -81,7 +80,11 @@ func newMemberOf(t testing.TB, binary string, flags ...string) *member {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	credentials, err := certs.Load(tlsOf(flags))
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := rpc.Connect(address, credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +101,13 @@ func newMemberOf(t testing.TB, binary string, flags ...string) *member {
 		}
 	})
 	return m
+}
+
+func tlsOf(flags []string) string {
+	if i := slices.Index(flags, "-tls"); i >= 0 {
+		return flags[i+1]
+	}
+	return ""
 }
 
 func (m *member) start(t testing.TB) {
@@ -164,7 +174,8 @@ func (c cluster) schedctl(t testing.TB, args ...string) string {
 }
 
 func (c cluster) trySchedctl(args ...string) (string, error) {
-	command := exec.Command(filepath.Join(binaries, "schedctl"), append([]string{"-members", strings.Join(c.addresses(), ",")}, args...)...)
+	flags := []string{"-members", strings.Join(c.addresses(), ","), "-tls", tlsOf(c[0].args)}
+	command := exec.Command(filepath.Join(binaries, "schedctl"), append(flags, args...)...)
 	command.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0") // It is 1 s by default.
 	out, err := command.CombinedOutput()
 	return string(out), err

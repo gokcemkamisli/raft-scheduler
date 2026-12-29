@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gokcemkamisli/raft-scheduler/internal/certs"
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/rpc"
 )
@@ -35,6 +36,7 @@ type Task struct {
 
 type Config struct {
 	Addresses []string           // of some members
+	TLS       string             // directory with ca.crt, tls.crt and tls.key, or "" if the members run without TLS
 	Handlers  map[string]Handler // by task type
 	Slots     int                // tasks at the same time
 	Log       *slog.Logger       // of lost leases, or nil
@@ -54,7 +56,11 @@ func Run(ctx context.Context, c Config) error {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	cluster, err := rpc.Dial(c.Addresses)
+	credentials, err := certs.Load(c.TLS)
+	if err != nil {
+		return err
+	}
+	cluster, err := rpc.Dial(c.Addresses, credentials)
 	if err != nil {
 		return err
 	}

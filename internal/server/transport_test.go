@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 
 	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
@@ -78,7 +79,7 @@ func listen(t *testing.T, address string) (at string, received chan *raftv1.Send
 func startTransport(t *testing.T) *transport {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	tr := newTransport(ctx, 77, "sender:1", slog.New(slog.DiscardHandler))
+	tr := newTransport(ctx, 77, "sender:1", insecure.NewCredentials(), slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { cancel(); tr.running.Wait() })
 	return tr
 }

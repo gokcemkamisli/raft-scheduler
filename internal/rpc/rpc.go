@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 
@@ -49,27 +49,27 @@ type Cluster struct {
 	leader  atomic.Int64 // position of the member that answered last
 }
 
-func Dial(addresses []string) (*Cluster, error) {
+func Dial(addresses []string, c credentials.TransportCredentials) (*Cluster, error) {
 	if len(addresses) == 0 {
 		return nil, errors.New("no address of a member")
 	}
-	c := &Cluster{}
+	cluster := &Cluster{}
 	for _, a := range addresses {
-		connection, err := Connect(a)
+		connection, err := Connect(a, c)
 		if err != nil {
-			return nil, errors.Join(err, c.Close())
+			return nil, errors.Join(err, cluster.Close())
 		}
-		c.members = append(c.members, connection)
+		cluster.members = append(cluster.members, connection)
 	}
-	return c, nil
+	return cluster, nil
 }
 
 // Connect is the only way in which processes of this project connect. The scheme leaves name lookups
 // to the operating system: gRPC asks for more records, which takes 10 s in Kubernetes, and it may
 // keep the address of a pod that has moved for 30 s.
-func Connect(address string) (*grpc.ClientConn, error) {
+func Connect(address string, c credentials.TransportCredentials) (*grpc.ClientConn, error) {
 	return grpc.NewClient(scheme+address,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(c),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32)),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff:           backoff.Config{BaseDelay: pause, Multiplier: 2, Jitter: 0.2, MaxDelay: time.Second},
@@ -87,7 +87,7 @@ func (c *Cluster) Close() error {
 }
 
 // answers are explained in docs/design.md, section 9.
-var answers = []codes.Code{codes.OK, codes.InvalidArgument, codes.NotFound, codes.AlreadyExists, codes.FailedPrecondition, codes.ResourceExhausted, codes.Aborted}
+var answers = []codes.Code{codes.OK, codes.InvalidArgument, codes.NotFound, codes.AlreadyExists, codes.FailedPrecondition, codes.ResourceExhausted, codes.Aborted, codes.PermissionDenied}
 
 func answered(err error) bool { return slices.Contains(answers, status.Code(err)) }
 

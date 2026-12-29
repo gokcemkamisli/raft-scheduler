@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
@@ -55,7 +56,7 @@ func start(t *testing.T, answers ...codes.Code) (*member, string) {
 
 func open(t *testing.T, addresses ...string) *Session {
 	t.Helper()
-	c, err := Dial(addresses)
+	c, err := Dial(addresses, insecure.NewCredentials())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestCommandKeepsItsNumberUntilItIsAnswered(t *testing.T) {
 }
 
 func TestCallLeavesAMemberThatDoesNotAnswer(t *testing.T) {
-	c, err := Dial([]string{"127.0.0.1:1", "127.0.0.1:2"})
+	c, err := Dial([]string{"127.0.0.1:1", "127.0.0.1:2"}, insecure.NewCredentials())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestWaitingCommandRespectsItsDeadline(t *testing.T) {
 }
 
 func TestNamesAreLeftToTheOperatingSystem(t *testing.T) {
-	c, err := Connect("schedd-0.schedd:7000")
+	c, err := Connect("schedd-0.schedd:7000", insecure.NewCredentials())
 	if err != nil {
 		t.Fatal(err)
 	}

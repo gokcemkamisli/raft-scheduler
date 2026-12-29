@@ -15,8 +15,8 @@ It is for a small service that needs retries, dependencies and leases that survi
 database to operate. [Temporal](https://temporal.io) does far more: workflows written as code, long
 histories, many languages. Choose it for anything large. This project is small enough to read.
 
-It keeps its state in memory, 64 MiB by default, and has neither TLS nor authentication: run it
-on a private network. See [Limits](#limits).
+It keeps its state in memory, 64 MiB by default. Without [certificates](#secure-it), whoever reaches
+a member can change the cluster. See also [Limits](#limits).
 
 ## Try it
 
@@ -114,6 +114,26 @@ A task can run more than once, because no scheduler can tell a dead worker from 
 handler that writes somewhere should pass `t.Token` along, and that place should refuse a token
 lower than one it has seen. [`internal/fencedstore`](internal/fencedstore) shows how.
 
+## Secure it
+
+With `-tls`, all connections are encrypted, and both sides have to show a certificate. The flag takes
+a directory with `ca.crt`, `tls.crt` and `tls.key`, as in a Kubernetes secret from cert-manager.
+`schedctl` can make them too:
+
+```sh
+bin/schedctl cert certs/authority certs/member localhost   # the hosts at which members are reached
+bin/schedctl cert certs/authority certs/client             # no host: for clients and workers
+bin/schedd -tls certs/member -listen localhost:7001 -address localhost:7001 -data data/1
+bin/schedctl -tls certs/client -members localhost:7001 list
+```
+
+In Go, use `client.NewWithTLS("certs/client", members...)` and the field `TLS` of `worker.Config`.
+
+The certificate of a client allows it to submit and run tasks. Only that of a member allows it to
+take part in Raft, and to run `bootstrap`, `member`, `transfer` and `upgrade`. A renewed certificate
+is used without a restart. Keep `certs/authority/ca.key` away from the members: it can make any
+certificate.
+
 ## Upgrade it
 
 Members of the old and the new build work together, so a cluster is upgraded while it runs: stop one
@@ -153,7 +173,7 @@ model, and the alternatives that were rejected.
 
 ## Performance
 
-Three members and all clients on one laptop (Apple M5 Max, macOS 27.2, `make bench`).
+Three members and all clients on one laptop (Apple M5 Max, macOS 27.2, `make bench`), without TLS.
 Workflows of one task arrive at a fixed rate for 8 s, whether or not earlier ones were answered.
 Times count from the moment at which a submission was due, so waiting is included.
 
@@ -199,7 +219,8 @@ like a conflict in the log (`24967e8`). But reviews found bugs that it was blind
 
 ## Limits
 
-- No TLS and no authentication. Whoever reaches the port can submit work and change the members.
+- Certificates know only members and clients. Every client sees and can cancel all workflows.
+- To begin or end the use of TLS, all members have to stop at once. `/metrics` never uses it.
 - One Raft group, and the state fits in memory. Finished workflows count until they are deleted,
   after 24 hours by default. When the state is full, new workflows are refused.
 - A payload or result has at most 16 KiB, and one attempt of a task at most an hour.

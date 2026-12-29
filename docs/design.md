@@ -89,8 +89,8 @@ somewhere". Section 4.4 shows a partition where the difference matters.
 ### 1.3 Non-goals
 
 - Exactly-once execution of task code. No scheduler can promise it.
-- Byzantine members, authentication and encryption. The ports are meant for a
-  private network. Adding mTLS would not change the protocol.
+- Byzantine members. Whoever has the certificate of a member (section 9.3) is trusted.
+- Permissions within the scheduler: every client may see and cancel every workflow.
 - State larger than memory, sharding, multiple Raft groups.
 - Reads from followers.
 - Going back to an older build once the cluster uses what a newer one added
@@ -162,17 +162,18 @@ synced sector into zeros.
 | `internal/sim` | Simulated clock, network, disk, clients, workers; fault plans; oracle | no | `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/pb/raft/v1` | Generated from `proto/` | no | |
 | `internal/pb/scheduler/v1` | Generated from `proto/` | no | |
-| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/rpc` `internal/pb/raft/v1` `internal/pb/scheduler/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
+| `internal/certs` | Makes and checks TLS certificates; tells members from clients | no | |
+| `internal/server` | gRPC, metrics, process lifecycle | no | `internal/certs` `internal/rpc` `internal/pb/raft/v1` `internal/pb/scheduler/v1` `internal/raft` `internal/store` `internal/replica` `internal/service` `internal/session` `internal/sched` |
 | `internal/fencedstore` | The small outside resource of section 7.5 | no | |
 | `internal/arch` | Tests that check this table | no | |
 | `internal/rpc` | Finds the leader, repeats requests, numbers the commands of a session | no | `internal/pb/scheduler/v1` |
-| `client` | Public library: submits, cancels and reads workflows | no | `internal/pb/scheduler/v1` `internal/rpc` |
-| `worker` | Public library: runs handlers under leases | no | `internal/pb/scheduler/v1` `internal/rpc` |
+| `client` | Public library: submits, cancels and reads workflows | no | `internal/certs` `internal/pb/scheduler/v1` `internal/rpc` |
+| `worker` | Public library: runs handlers under leases | no | `internal/certs` `internal/pb/scheduler/v1` `internal/rpc` |
 | `cmd/sim` | Runs simulations | no | `internal/sim` |
 | `cmd/schedd` | The server | no | `internal/server` `internal/session` `internal/sched` |
 | `cmd/demo` | Runs a cluster on local Kubernetes and breaks it | no | |
 | `cmd/demoworker` | The worker of the demo | no | `worker` |
-| `cmd/schedctl` | The command line client | no | `client` `internal/pb/scheduler/v1` `internal/rpc` |
+| `cmd/schedctl` | The command line client | no | `client` `internal/certs` `internal/pb/scheduler/v1` `internal/rpc` |
 
 `internal/arch` reads this table and fails if a package imports something else from
 this repository, or is missing here. For pure packages it also allows only a short
@@ -1101,6 +1102,7 @@ that the patch names.
   | `FailedPrecondition` | the workflow or lease has ended, or a change does not fit the members |
   | `ResourceExhausted` | no room for the workflow or session |
   | `Aborted` | the session has ended or has run a later command |
+  | `PermissionDenied` | the certificate does not allow the request (section 9.3) |
 
 - **Lists** come in pages of 1,000 workflows, because all of them would not fit into a message.
   Each page is a linearizable read, but the pages together are not one: a workflow that changes
@@ -1166,6 +1168,39 @@ apply the log wrongly, so this must not be done.
 
 *Rejected: upgrade as soon as every member can.* The operator could no longer go back to the old
 build if the new one misbehaves. Before `schedctl upgrade`, that is an ordinary restart.
+
+### 9.3 Certificates
+
+One port serves members, operators, clients and workers. With TLS (1.3 only), each side of a
+connection checks that the certificate of the other comes from the authority in its own directory,
+and the caller also checks that it names the host it has called.
+
+| Certificate | Extended key usage | May call |
+|-------------|--------------------|----------|
+| of a client | `clientAuth` | `SchedulerService` |
+| of a member | `clientAuth` and `serverAuth` | everything |
+
+A client that could send Raft messages could end every guarantee in section 1.1, and a member
+receives commands from everybody. Hence the two roles. `serverAuth` tells them apart because every
+TLS client already insists on it: a client's certificate cannot pose as a member either, and no
+convention about names is needed. An operator uses the certificate of a member. Whoever can remove
+members can end the cluster, so a third role would protect little.
+
+- **Any certificate of the authority counts**, so it must serve this cluster only.
+- **A member does not start with a certificate that the others would refuse**: one that has
+  expired, is for a client, or does not name the member's own address. To the others it would look
+  dead.
+- **Files are read for every connection**, so a renewed certificate or a second authority in
+  `ca.crt` needs no restart. A file that is replaced at that moment fails one attempt, and the
+  next one follows. An open connection is not checked again: to shut out a stolen certificate,
+  change the authority and restart the members.
+- **Members with and without TLS cannot talk to each other.** The data does not depend on it, so a
+  cluster changes over by stopping all members and starting them with the flag. *Rejected:
+  accepting both for a while.* A member that still accepts plain connections has no protection,
+  and nothing would show that the operator forgot to end this.
+
+*Rejected: a port and an authority for each role*, as etcd has them. Members would need two sets
+of files, and a wrong pair is easy to configure.
 
 ## 10. Measurements
 

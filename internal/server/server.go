@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 
+	"github.com/gokcemkamisli/raft-scheduler/internal/certs"
 	raftv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/raft/v1"
 	schedulerv1 "github.com/gokcemkamisli/raft-scheduler/internal/pb/scheduler/v1"
 	"github.com/gokcemkamisli/raft-scheduler/internal/raft"
@@ -45,6 +47,7 @@ var ErrBelongsToCluster = errors.New("the member belongs to a cluster")
 type Config struct {
 	Dir       string
 	Address   string // where the other members reach this one
+	TLS       string // directory for package certs, or "" for plain connections
 	Timing    raft.Timing
 	PollTime  time.Duration
 	Scheduler sched.Settings
@@ -56,11 +59,12 @@ type Config struct {
 // from the leader of one.
 type Server struct {
 	Config
-	identity identity
-	lock     *os.File
-	started  time.Time
-	inputs   chan func() error
-	stopped  chan struct{}
+	credentials credentials.TransportCredentials
+	identity    identity
+	lock        *os.File
+	started     time.Time
+	inputs      chan func() error
+	stopped     chan struct{}
 
 	requests, requestBytes atomic.Int64 // that wait for an answer
 	lastTurn               atomic.Int64 // when it ended, as a time.Duration since started
@@ -98,7 +102,11 @@ func New(c Config) (*Server, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	s := &Server{Config: c, started: time.Now(), inputs: make(chan func() error, waitingInputs), stopped: make(chan struct{})}
+	credentials, err := certs.LoadMember(c.TLS, c.Address)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{Config: c, credentials: credentials, started: time.Now(), inputs: make(chan func() error, waitingInputs), stopped: make(chan struct{})}
 	if err := os.Mkdir(string(s.state()), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
@@ -158,7 +166,7 @@ func (s *Server) start() error {
 	sessions.Restore(recovered.Snapshot.State)
 	ctx, stop := context.WithCancel(context.Background())
 	m := &member{
-		scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address, s.Log), stop: stop,
+		scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address, s.credentials, s.Log), stop: stop,
 		versions: map[raft.MemberID]int{s.identity.Member: sched.Latest},
 	}
 	m.replica = replica.New(replica.Options{CompactBytes: compactBytes, KeepBytes: keepBytes}, core, log, m.transport, sessions)
@@ -198,10 +206,18 @@ func (s *Server) bootstrap() error {
 
 // Run serves at the listener until the context ends or the disk fails.
 func (s *Server) Run(ctx context.Context, l net.Listener) error {
-	g := grpc.NewServer(
+	options := []grpc.ServerOption{
+		grpc.Creds(s.credentials),
 		// The poll of a worker that is cut off must end, or it would take tasks.
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: rpc.KeepaliveTime, Timeout: rpc.KeepaliveTimeout}),
-		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: rpc.KeepaliveTime / 2, PermitWithoutStream: true}))
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: rpc.KeepaliveTime / 2, PermitWithoutStream: true}),
+	}
+	if s.TLS == "" {
+		s.Log.Warn("no TLS: whoever reaches this port can submit work and change the members")
+	} else {
+		options = append(options, grpc.UnaryInterceptor(authorizeCall), grpc.StreamInterceptor(authorizeStream))
+	}
+	g := grpc.NewServer(options...)
 	raftv1.RegisterRaftServiceServer(g, receiver{receive: s.receive})
 	schedulerv1.RegisterSchedulerServiceServer(g, schedulerAPI{Server: s})
 	schedulerv1.RegisterOperatorServiceServer(g, operatorAPI{Server: s})

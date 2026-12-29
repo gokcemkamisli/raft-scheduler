@@ -28,9 +28,10 @@ func main() {
 func run() error {
 	c := server.Config{Scheduler: sched.DefaultSettings(), Sessions: session.DefaultSettings(), Log: slog.Default()}
 	listen := flag.String("listen", ":7000", "address to listen at")
-	metrics := flag.String("metrics", "", "address to serve /metrics and /ready at, or nothing")
+	metrics := flag.String("metrics", "", "address to serve /metrics and /ready at, always without TLS, or nothing")
 	flag.StringVar(&c.Dir, "data", "", "existing directory of this member, which no other member may ever use")
 	flag.StringVar(&c.Address, "address", "", "address at which the other members reach this one")
+	flag.StringVar(&c.TLS, "tls", "", "directory with ca.crt, tls.crt and tls.key, or nothing for plain connections; the same choice on every member")
 	flag.DurationVar(&c.Timing.ElectionTimeout, "election-timeout", time.Second, "the same on every member")
 	flag.DurationVar(&c.Timing.HeartbeatInterval, "heartbeat", 100*time.Millisecond, "the same on every member")
 	flag.DurationVar(&c.PollTime, "poll", 30*time.Second, "how long a claim waits for a task")
