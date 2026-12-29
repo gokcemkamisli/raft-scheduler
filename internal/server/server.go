@@ -158,7 +158,7 @@ func (s *Server) start() error {
 	sessions.Restore(recovered.Snapshot.State)
 	ctx, stop := context.WithCancel(context.Background())
 	m := &member{
-		scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address), stop: stop,
+		scheduler: scheduler, raft: core, transport: newTransport(ctx, s.identity.Cluster, s.Address, s.Log), stop: stop,
 		versions: map[raft.MemberID]int{s.identity.Member: sched.Latest},
 	}
 	m.replica = replica.New(replica.Options{CompactBytes: compactBytes, KeepBytes: keepBytes}, core, log, m.transport, sessions)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,8 @@ const (
 	reconnectAfter = 100 * time.Millisecond
 	// idleTimeout ends the attempts to reach a member that was removed. Heartbeats keep the others.
 	idleTimeout = time.Minute
+	// logAgainAfter keeps a dead member from filling the log.
+	logAgainAfter = time.Minute
 )
 
 // transport sends messages to other members. It drops them if a member is slower than the load,
@@ -30,6 +33,7 @@ const (
 type transport struct {
 	cluster uint64
 	address string // of this member
+	log     *slog.Logger
 	idle    time.Duration
 	context context.Context
 	running sync.WaitGroup
@@ -47,9 +51,9 @@ type peer struct {
 	wanted  time.Time // when Send was last called; guarded by the mutex of the transport
 }
 
-func newTransport(ctx context.Context, cluster uint64, address string) *transport {
+func newTransport(ctx context.Context, cluster uint64, address string, log *slog.Logger) *transport {
 	return &transport{
-		cluster: cluster, address: address, idle: idleTimeout, context: ctx,
+		cluster: cluster, address: address, log: log, idle: idleTimeout, context: ctx,
 		addresses: map[raft.MemberID]string{}, peers: map[raft.MemberID]*peer{},
 	}
 }
@@ -91,8 +95,12 @@ func (t *transport) Send(m raft.Message) {
 
 func (t *transport) serve(ctx context.Context, id raft.MemberID, p *peer) {
 	defer t.forget(id, p)
+	var logged time.Time
 	for ctx.Err() == nil && !t.unwanted(p) {
-		t.stream(ctx, p) //nolint:errcheck // the next attempt follows
+		if err := t.stream(ctx, p); err != nil && ctx.Err() == nil && time.Since(logged) > logAgainAfter {
+			t.log.Warn("no connection to a member", "member", id, "address", p.address, "error", err)
+			logged = time.Now()
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(reconnectAfter):
@@ -132,14 +140,20 @@ func (t *transport) stream(ctx context.Context, p *peer) error {
 			r := encodeMessage(m)
 			r.Cluster, r.FromAddress, r.Version = t.cluster, t.address, sched.Latest
 			if err := stream.Send(r); err != nil {
-				return err
+				return reason(stream)
 			}
 		case <-time.After(t.idle):
 			return nil
 		case <-stream.Context().Done():
-			return stream.Context().Err()
+			return reason(stream)
 		}
 	}
+}
+
+// reason is why a stream has ended. Send and the context do not know it.
+func reason(stream grpc.ClientStreamingClient[raftv1.SendRequest, raftv1.SendResponse]) error {
+	_, err := stream.CloseAndRecv()
+	return err
 }
 
 // receiver is the other end of transport.

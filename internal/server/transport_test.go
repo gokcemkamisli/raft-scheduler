@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,7 +78,7 @@ func listen(t *testing.T, address string) (at string, received chan *raftv1.Send
 func startTransport(t *testing.T) *transport {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	tr := newTransport(ctx, 77, "sender:1")
+	tr := newTransport(ctx, 77, "sender:1", slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { cancel(); tr.running.Wait() })
 	return tr
 }
@@ -122,6 +125,8 @@ func TestTransportGivesUpAnIdleMember(t *testing.T) {
 	stop()
 	tr := startTransport(t)
 	tr.idle = 200 * time.Millisecond
+	var log bytes.Buffer
+	tr.log = slog.New(slog.NewTextHandler(&log, nil))
 	tr.learn(2, alive)
 	tr.learn(3, dead)
 	tr.Send(raft.Message{To: 3, Body: raft.TimeoutNow{}})
@@ -131,6 +136,9 @@ func TestTransportGivesUpAnIdleMember(t *testing.T) {
 		defer tr.mu.Unlock()
 		return len(tr.peers) == 0
 	})
+	if n := strings.Count(log.String(), "no connection"); n != 1 || !strings.Contains(log.String(), dead) {
+		t.Errorf("the log should name the dead member once:\n%s", &log)
+	}
 	sendUntilReceived(t, tr, raft.Message{To: 2, Body: raft.TimeoutNow{}}, received)
 }
 
