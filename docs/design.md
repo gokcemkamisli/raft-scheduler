@@ -97,6 +97,7 @@ somewhere". Section 4.4 shows a partition where the difference matters.
   (section 9.2).
 - Recovery after a majority of disks is lost (section 6.6).
 - Cron schedules, priorities, workflow-level timeouts.
+- Discovery: clients and workers get a list of addresses and do not learn new ones.
 
 ## 2. Failure model
 
@@ -1116,7 +1117,8 @@ that the patch names.
   an election timeout without a turn, requests are answered `Unavailable`, so callers look for
   the next leader.
 - **Shutdown**: transfer leadership, finish the turn, close the connections, exit. Skipping this is safe; it only shortens the interruption.
-- **Metrics**: Prometheus text format, written with the standard library.
+- **Metrics**: Prometheus text format, written with the standard library, on a port of their own
+  that never uses TLS.
 
 ### 9.1 Kubernetes
 
@@ -1125,8 +1127,8 @@ A StatefulSet with one volume per pod, a headless Service with
 ready, a readiness probe for client traffic only, and a disruption budget of
 `maxUnavailable: 1`. A pod that waits to join is alive but not ready.
 
-The readiness probe asks whether the member hears a leader. There is no liveness probe: a
-member stops by itself after an error, and a restart does not repair a slow disk.
+The readiness probe asks whether the member hears a leader, not whether it has caught up. There is
+no liveness probe: a member stops by itself after an error, and a restart does not repair a slow disk.
 
 The demo cuts a worker off with rules in the kind node that drop every packet of its pod, and first
 proves that the worker reaches no member.

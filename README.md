@@ -12,11 +12,9 @@ repository, so there is no database and no etcd next to it.
 - **A repeated request runs once**, also if the leader died before it could answer.
 
 It is for a small service that needs retries, dependencies and leases that survive a crash, but no
-database to operate. [Temporal](https://temporal.io) does far more: workflows written as code, long
-histories, many languages. Choose it for anything large. This project is small enough to read.
-
-It keeps its state in memory, 64 MiB by default. Without [certificates](#secure-it), whoever reaches
-a member can change the cluster. See also [Limits](#limits).
+database to operate: a cluster is one binary, started a few times, and its code is small enough to
+read. If you need workflows written as code, long histories or many languages, look at
+[Temporal](https://temporal.io). [Scope](#scope) says more.
 
 ## Try it
 
@@ -134,6 +132,9 @@ take part in Raft, and to run `bootstrap`, `member`, `transfer` and `upgrade`. A
 is used without a restart. Keep `certs/authority/ca.key` away from the members: it can make any
 certificate.
 
+Without `-tls`, whoever reaches a member can change the cluster, so leave it out only in a trusted
+network. Set it on all members together: those with and without it cannot talk to each other.
+
 ## Upgrade it
 
 Members of the old and the new build work together, so a cluster is upgraded while it runs: stop one
@@ -144,7 +145,7 @@ until every member can use them:
 bin/schedctl -members $MEMBERS upgrade
 ```
 
-Until then you can return to the old build in the same way.
+Before this command you can return to the old build in the same way, after it you cannot.
 
 ## How it works
 
@@ -177,10 +178,9 @@ Three members and all clients on one laptop (Apple M5 Max, macOS 27.2, `make ben
 Workflows of one task arrive at a fixed rate for 8 s, whether or not earlier ones were answered.
 Times count from the moment at which a submission was due, so waiting is included.
 
-These are bursts. The benchmark deletes finished workflows after 5 s; by default they are kept for
-24 hours. The 64 MiB of state hold about 160,000 small workflows, so with the default the
-cluster is full after 20 s at 8,000 per second, and sustains about 2 per second over a day.
-`-retention` of `schedd` sets the time when a cluster is created.
+The benchmark deletes finished workflows after 5 s. By default they are kept for 24 hours, and the
+64 MiB of state hold about 160,000 small ones, so a high steady load needs a shorter `-retention`,
+which is set when a cluster is created.
 
 | Workflows per second | Accepted, median | Accepted, p99 | Task starts, median | Task starts, p99 |
 |---:|---:|---:|---:|---:|
@@ -191,8 +191,7 @@ cluster is full after 20 s at 8,000 per second, and sustains about 2 per second 
 
 The time hardly depends on the load, because it is spent waiting for the disk. One write takes all
 commands that have arrived, so more load makes the writes larger, not more frequent. A write that
-really reaches this SSD takes 3.9 ms, and 9.8 ms while the other two members write to it too. I have
-not measured members on separate machines, or a rate at which it breaks down.
+really reaches this SSD takes 3.9 ms, and 9.8 ms while the other two members write to it too.
 
 **Failover.** After `kill -9` of the leader, the next one accepted a workflow within 1.41 s in the
 median of 20 kills, and within 2.03 s in the slowest. The election timeout is 1 s and can be set lower.
@@ -209,27 +208,23 @@ median of 20 kills, and within 2.03 s in the slowest. The election timeout is 1 
   one replaces a cluster of an older build, one process at a time.
 - **Linearizability.** Porcupine checks what the simulated clients saw.
 
-These tests do not see everything. The simulator found that a refusal from an old term could look
-like a conflict in the log (`24967e8`). But reviews found bugs that it was blind to:
+Some of the bugs found on the way, with the reasoning in the commit:
 
-- Followers never caught up under load. It tolerated members that lagged a little (`04d4b72`).
-- Leases ended early after a slow disk write. Time stands still during a simulated turn (`aada742`).
-- Removing a live member while another one was dead could lock the cluster for good. The simulated
-  operator always removes the dead one first (`6fc6d4c`).
+- A refusal from an old term could look like a conflict in the log (`24967e8`, by the simulation).
+- Followers never caught up under load (`04d4b72`, by review).
+- Leases ended early after a slow disk write (`aada742`, by review).
+- Removing a live member while another one was dead could lock the cluster (`6fc6d4c`, by review).
 
-## Limits
+## Scope
 
-- Certificates know only members and clients. Every client sees and can cancel all workflows.
-- To begin or end the use of TLS, all members have to stop at once. `/metrics` never uses it.
-- One Raft group, and the state fits in memory. Finished workflows count until they are deleted,
-  after 24 hours by default. When the state is full, new workflows are refused.
-- A payload or result has at most 16 KiB, and one attempt of a task at most an hour.
-- Clients and workers get a list of addresses and do not learn new ones.
-- `/ready` means that a member hears a leader, not that it has caught up.
-- A member stops when its disk returns damaged data, and an operator has to replace it. If a
-  majority of the disks is lost, the state is lost.
-- After `schedctl upgrade` there is no way back to an older build.
-- It has run in tests and on local Kubernetes, never in production.
+- **One Raft group with its state in memory**, for payloads and results of up to 16 KiB and tasks of
+  up to an hour. When the state is full, new workflows are refused and accepted ones go on.
+- **One team per cluster.** Certificates separate members from clients, but every client sees and
+  can cancel all workflows.
+- **A damaged disk stops its member** instead of being guessed at, and an operator replaces the
+  member. The guarantees hold while a majority of the disks is intact.
+
+[Section 1.3 of the design](docs/design.md#13-non-goals) lists what was left out on purpose.
 
 ## Development
 
